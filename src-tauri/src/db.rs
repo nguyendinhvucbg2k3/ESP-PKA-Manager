@@ -4,6 +4,27 @@ use crate::network::{detect_lan_ip, hash_password, sign_qr_token};
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
+
+static TURSO_STATUS: OnceLock<RwLock<String>> = OnceLock::new();
+
+fn set_turso_status(msg: impl Into<String>) {
+    let lock = TURSO_STATUS.get_or_init(|| RwLock::new("NOT_CONFIGURED".to_string()));
+    if let Ok(mut w) = lock.write() {
+        *w = msg.into();
+    }
+}
+
+pub fn get_turso_status() -> String {
+    if !is_turso_configured() {
+        return "LOCAL_SQLITE_ONLY".to_string();
+    }
+    TURSO_STATUS
+        .get_or_init(|| RwLock::new("CONFIGURED_IDLE".to_string()))
+        .read()
+        .map(|r| r.clone())
+        .unwrap_or_else(|_| "UNKNOWN".to_string())
+}
 
 pub fn db_path() -> PathBuf {
     if let Ok(custom_dir) = std::env::var("PEC_DATA_DIR") {
@@ -28,22 +49,41 @@ pub fn is_turso_configured() -> bool {
 
 fn turso_http_url() -> Option<String> {
     let raw = std::env::var("TURSO_DATABASE_URL").ok()?;
-    let clean = raw.trim().trim_end_matches('/');
+    let clean = raw
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim_end_matches('/');
+    if clean.is_empty() {
+        return None;
+    }
     let https = if let Some(rest) = clean.strip_prefix("libsql://") {
         format!("https://{}", rest)
     } else if let Some(rest) = clean.strip_prefix("turso://") {
         format!("https://{}", rest)
-    } else {
+    } else if clean.starts_with("http://") || clean.starts_with("https://") {
         clean.to_string()
+    } else {
+        format!("https://{}", clean)
     };
     Some(format!("{}/v2/pipeline", https))
 }
 
+fn turso_auth_token() -> Option<String> {
+    let raw = std::env::var("TURSO_AUTH_TOKEN").ok()?;
+    let clean = raw.trim().trim_matches('"').trim_matches('\'').to_string();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
 pub async fn turso_load_state() -> Option<AppState> {
     let url = turso_http_url()?;
-    let token = std::env::var("TURSO_AUTH_TOKEN").ok()?;
+    let token = turso_auth_token()?;
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(20))
         .build()
         .ok()?;
     let body = serde_json::json!({
@@ -53,23 +93,60 @@ pub async fn turso_load_state() -> Option<AppState> {
             { "type": "close" }
         ]
     });
-    let resp = client
-        .post(&url)
-        .bearer_auth(token)
-        .json(&body)
-        .send()
-        .await
-        .ok()?;
-    let val: serde_json::Value = resp.json().await.ok()?;
-    let payload = val["results"][1]["response"]["result"]["rows"][0][0]["value"].as_str()?;
-    serde_json::from_str::<AppState>(payload).ok()
+    let resp = match client.post(&url).bearer_auth(&token).json(&body).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            let msg = format!("LOAD_NET_ERR: {}", e);
+            eprintln!(">> [PEC Turso] {}", msg);
+            set_turso_status(msg);
+            return None;
+        }
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        let msg = format!("LOAD_HTTP_ERR: {}", status);
+        eprintln!(">> [PEC Turso] {}", msg);
+        set_turso_status(msg);
+        return None;
+    }
+    let val: serde_json::Value = match resp.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            let msg = format!("LOAD_JSON_ERR: {}", e);
+            eprintln!(">> [PEC Turso] {}", msg);
+            set_turso_status(msg);
+            return None;
+        }
+    };
+    if let Some(err) = val["results"][1]["error"]["message"].as_str() {
+        let msg = format!("LOAD_SQL_ERR: {}", err);
+        eprintln!(">> [PEC Turso] {}", msg);
+        set_turso_status(msg);
+        return None;
+    }
+    let Some(payload) = val["results"][1]["response"]["result"]["rows"][0][0]["value"].as_str() else {
+        set_turso_status("CONNECTED_EMPTY_TABLE");
+        return None;
+    };
+    match serde_json::from_str::<AppState>(payload) {
+        Ok(st) => {
+            set_turso_status(format!("LOADED_OK ({})", chrono::Local::now().format("%H:%M:%S")));
+            Some(st)
+        }
+        Err(e) => {
+            let msg = format!("LOAD_DESER_ERR: {}", e);
+            eprintln!(">> [PEC Turso] {}", msg);
+            set_turso_status(msg);
+            None
+        }
+    }
 }
 
 pub async fn turso_save_state(json_str: String) {
     let Some(url) = turso_http_url() else { return };
-    let Ok(token) = std::env::var("TURSO_AUTH_TOKEN") else { return };
+    let Some(token) = turso_auth_token() else { return };
     let Ok(client) = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(20))
         .build()
     else {
         return;
@@ -81,7 +158,7 @@ pub async fn turso_save_state(json_str: String) {
             {
                 "type": "execute",
                 "stmt": {
-                    "sql": "INSERT INTO pec_cloud_state (id, payload, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
+                    "sql": "INSERT OR REPLACE INTO pec_cloud_state (id, payload, updated_at) VALUES (1, ?, ?)",
                     "args": [
                         { "type": "text", "value": json_str },
                         { "type": "text", "value": now }
@@ -91,7 +168,31 @@ pub async fn turso_save_state(json_str: String) {
             { "type": "close" }
         ]
     });
-    let _ = client.post(&url).bearer_auth(token).json(&body).send().await;
+    match client.post(&url).bearer_auth(&token).json(&body).send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            if !status.is_success() {
+                let msg = format!("SAVE_HTTP_ERR: {}", status);
+                eprintln!(">> [PEC Turso] {}", msg);
+                set_turso_status(msg);
+                return;
+            }
+            if let Ok(val) = resp.json::<serde_json::Value>().await {
+                if let Some(err) = val["results"][1]["error"]["message"].as_str() {
+                    let msg = format!("SAVE_SQL_ERR: {}", err);
+                    eprintln!(">> [PEC Turso] {}", msg);
+                    set_turso_status(msg);
+                    return;
+                }
+                set_turso_status(format!("SAVED_OK ({})", chrono::Local::now().format("%H:%M:%S")));
+            }
+        }
+        Err(e) => {
+            let msg = format!("SAVE_NET_ERR: {}", e);
+            eprintln!(">> [PEC Turso] {}", msg);
+            set_turso_status(msg);
+        }
+    }
 }
 
 pub fn init_and_load_state(path: &Path) -> AppState {
@@ -522,6 +623,7 @@ pub fn create_seed_state() -> AppState {
             ip: Some("127.0.0.1".into()),
         }],
         last_backup_at: None,
+        active_sessions: HashMap::new(),
     }
 }
 

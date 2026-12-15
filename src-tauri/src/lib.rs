@@ -4,7 +4,7 @@ pub mod models;
 pub mod network;
 pub mod server;
 
-use crate::db::{create_sqlite_backup, db_path, init_and_load_state, is_turso_configured, save_state, turso_load_state};
+use crate::db::{create_sqlite_backup, db_path, init_and_load_state, is_turso_configured, save_state, turso_load_state, turso_save_state};
 use crate::network::fetch_public_wan_ip;
 use crate::server::{build_router, SharedServerState};
 use std::net::SocketAddr;
@@ -43,11 +43,34 @@ pub async fn start_embedded_server(shared: Arc<SharedServerState>) {
     // If Turso Cloud Free DB is configured, hydrate latest cloud snapshot on boot
     if is_turso_configured() {
         if let Some(cloud_state) = turso_load_state().await {
+            if let Ok(mut sess) = shared.sessions.write() {
+                for (tok, acc_id) in &cloud_state.active_sessions {
+                    sess.insert(tok.clone(), acc_id.clone());
+                }
+            }
             if let Ok(mut guard) = shared.app.write() {
                 *guard = cloud_state;
                 save_state(&shared.db_path, &guard);
             }
-            println!(">> [PEC Cloud] Hydrated state from Turso libSQL Cloud.");
+            println!(">> [PEC Cloud] Hydrated state + sessions from Turso libSQL Cloud.");
+        } else {
+            // Seed initial state into Turso Cloud so first boot persists immediately
+            let seed_json = shared
+                .app
+                .read()
+                .ok()
+                .and_then(|g| serde_json::to_string(&*g).ok());
+            if let Some(js) = seed_json {
+                turso_save_state(js).await;
+                println!(">> [PEC Cloud] Seeded initial state to Turso libSQL Cloud.");
+            }
+        }
+    } else if let Ok(guard) = shared.app.read() {
+        // Hydrate persisted SQLite sessions on Desktop boot
+        if let Ok(mut sess) = shared.sessions.write() {
+            for (tok, acc_id) in &guard.active_sessions {
+                sess.insert(tok.clone(), acc_id.clone());
+            }
         }
     }
 

@@ -1,6 +1,6 @@
 use crate::db::{
     create_default_tft_state, create_default_valorant_veto, create_sqlite_backup,
-    is_turso_configured, record_checkin_sqlite, save_state, turso_save_state,
+    get_turso_status, is_turso_configured, record_checkin_sqlite, save_state, turso_save_state,
 };
 use crate::importer::{
     fetch_google_sheet_csv, parse_registration_csv, rebuild_brackets_from_teams,
@@ -166,6 +166,12 @@ async fn login_handler(
             }
             {
                 let mut guard = shared.app.write().unwrap();
+                if guard.active_sessions.len() >= 60 {
+                    if let Some(oldest_key) = guard.active_sessions.keys().next().cloned() {
+                        guard.active_sessions.remove(&oldest_key);
+                    }
+                }
+                guard.active_sessions.insert(token.clone(), acc.id.clone());
                 push_audit(
                     &mut guard,
                     &acc.name,
@@ -218,7 +224,17 @@ async fn session_me(
         .or(q.token);
 
     if let Some(tok) = token {
-        let acc_id = shared.sessions.read().ok().and_then(|s| s.get(&tok).cloned());
+        let mut acc_id = shared.sessions.read().ok().and_then(|s| s.get(&tok).cloned());
+        if acc_id.is_none() {
+            if let Ok(guard) = shared.app.read() {
+                acc_id = guard.active_sessions.get(&tok).cloned();
+            }
+            if let Some(ref id) = acc_id {
+                if let Ok(mut sess) = shared.sessions.write() {
+                    sess.insert(tok.clone(), id.clone());
+                }
+            }
+        }
         if let Some(id) = acc_id {
             let guard = shared.app.read().unwrap();
             if let Some(acc) = guard.accounts.iter().find(|a| a.id == id && a.active) {
@@ -245,6 +261,10 @@ async fn logout_handler(
         if let Ok(mut sess) = shared.sessions.write() {
             sess.remove(&tok);
         }
+        if let Ok(mut guard) = shared.app.write() {
+            guard.active_sessions.remove(&tok);
+        }
+        shared.persist_and_broadcast();
     }
     Json(json!({ "ok": true }))
 }
@@ -1575,7 +1595,8 @@ async fn health_check() -> Json<Value> {
     Json(json!({
         "ok": true,
         "service": "pec-esports-ops",
-        "storage": if is_turso_configured() { "TURSO_CLOUD_AND_SQLITE" } else { "SQLITE_LOCAL" }
+        "storage": if is_turso_configured() { "TURSO_CLOUD_AND_SQLITE" } else { "SQLITE_LOCAL" },
+        "tursoStatus": get_turso_status()
     }))
 }
 

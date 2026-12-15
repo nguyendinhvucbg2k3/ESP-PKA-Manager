@@ -399,6 +399,9 @@ pub struct AppState {
     pub live_draw: LiveDrawState,
     pub audit_logs: Vec<AuditLog>,
     pub last_backup_at: Option<String>,
+    /// Persisted login sessions (token -> account_id) saved in SQLite & Turso Cloud, never exposed in PublicAppState
+    #[serde(default)]
+    pub active_sessions: HashMap<String, String>,
 }
 
 /// Safe public snapshot broadcast over HTTP/WS (strips password_hash from accounts!)
