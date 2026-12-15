@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { GitBranch, ZoomIn, ZoomOut, CheckCircle2, Play, X, Tv } from "lucide-react";
 import { Account, AppState, MatchNode, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
+import { useExternalLink } from "./ExternalLinkGuard";
 
 interface Props {
   state: AppState;
@@ -14,6 +15,7 @@ const CARD_H = 88;
 const COL_GAP = 72;
 
 export function TreeBracketView({ state, user, obsMode = false }: Props) {
+  const { openExternal } = useExternalLink();
   const [group, setGroup] = useState<string>(state.led.activeBracketGroup || "A");
   const [zoom, setZoom] = useState<number>(obsMode ? 1 : 0.95);
   const [editing, setEditing] = useState<MatchNode | null>(null);
@@ -186,14 +188,12 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
             >
               <Tv className="w-4 h-4" /> Chiếu Bảng {activeGroup} lên OBS/LED
             </button>
-            <a
-              href={`${getApiBase()}/obs/bracket`}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              onClick={() => openExternal(`${getApiBase()}/obs/bracket`, "OBS Nhánh đấu Cây (Nền trong suốt)")}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-veloce-blue/30 text-xs font-semibold text-white border border-white/15"
             >
               Mở link OBS
-            </a>
+            </button>
           </div>
         </div>
       )}

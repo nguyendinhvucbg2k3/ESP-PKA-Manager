@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Crosshair, Ban, CheckCircle2, RotateCcw, Tv, Shield, Sword } from "lucide-react";
 import { Account, AppState, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
+import { useExternalLink } from "./ExternalLinkGuard";
 
 interface Props {
   state: AppState;
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export function ValorantVetoView({ state, user, obsMode = false }: Props) {
+  const { openExternal } = useExternalLink();
   const veto = state.valorantVeto;
   const canOps = canDo(user, "OPS_CORE");
   const [teamA, setTeamA] = useState(veto.teamAName);
@@ -50,14 +52,12 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={`${getApiBase()}/obs/veto`}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              onClick={() => openExternal(`${getApiBase()}/obs/veto`, "OBS VALORANT Map Veto Live")}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs font-bold"
             >
               <Tv className="w-4 h-4" /> Mở OBS Map Veto
-            </a>
+            </button>
           </div>
         </div>
       )}

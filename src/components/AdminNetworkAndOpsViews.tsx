@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { Account, AppState, RoleTier, TIER_STYLE, canDo } from "../types";
 import { apiDelete, apiPost, apiPut, getApiBase } from "../api";
+import { useExternalLink } from "./ExternalLinkGuard";
 
 interface Props {
   state: AppState;
@@ -28,6 +29,7 @@ interface Props {
 
 /* ==================== 1. NETWORK, VENUE IP & OBS/4G TUNNEL ==================== */
 export function NetworkAndBroadcastView({ state, user }: Props) {
+  const { openExternal } = useExternalLink();
   const canNet = canDo(user, "ADMIN_NETWORK");
   const canLed = canDo(user, "LED_OBS");
   const [newIp, setNewIp] = useState("");
@@ -288,15 +290,13 @@ export function NetworkAndBroadcastView({ state, user }: Props) {
                   >
                     {copiedKey === item.path ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
                   </button>
-                  <a
-                    href={`${getApiBase()}${item.path}`}
-                    target="_blank"
-                    rel="noreferrer"
+                  <button
+                    onClick={() => openExternal(`${getApiBase()}${item.path}`, item.label)}
                     className="p-2 rounded-lg bg-white/10 hover:bg-veloce-blue text-white"
-                    title="Mở trang trình chiếu"
+                    title="Mở bằng trình duyệt mặc định"
                   >
                     <ExternalLink className="w-4 h-4" />
-                  </a>
+                  </button>
                 </div>
               </div>
             ))}
@@ -659,6 +659,13 @@ export function DepositsDisputesTasksView({
 }: Props & { section: "DEPOSITS" | "DISPUTES" | "TASKS" }) {
   const [teamId, setTeamId] = useState(state.teams[0]?.id ?? "");
   const [ruleId, setRuleId] = useState(state.penaltyRules[0]?.id ?? "");
+  const [penaltyMode, setPenaltyMode] = useState<"PRESET" | "MANUAL">("PRESET");
+  const [customAmount, setCustomAmount] = useState<number>(50000);
+  const [customReason, setCustomReason] = useState<string>("");
+  const [depSearch, setDepSearch] = useState<string>("");
+  const [depFilter, setDepFilter] = useState<"ALL" | "UNPAID" | "PENALIZED" | "REFUNDED">("ALL");
+  const [depBanner, setDepBanner] = useState<string | null>(null);
+
   const [dispMatch, setDispMatch] = useState(state.matches[0]?.id ?? "");
   const [dispTeam, setDispTeam] = useState("");
   const [dispDesc, setDispDesc] = useState("");
@@ -667,110 +674,328 @@ export function DepositsDisputesTasksView({
   const [taskAssignee, setTaskAssignee] = useState(user.name);
 
   if (section === "DEPOSITS") {
+    const activeTeamId = state.teams.some((t) => t.id === teamId)
+      ? teamId
+      : state.teams[0]?.id ?? "";
+    const totalRequired = state.teams.reduce((s, t) => s + t.depositRequired, 0);
     const totalIn = state.teams.reduce((s, t) => s + t.depositPaid, 0);
     const totalPen = state.teams.reduce((s, t) => s + t.penaltyTotal, 0);
+    const filteredTeams = state.teams.filter((t) => {
+      if (depFilter === "UNPAID" && t.depositStatus !== "UNPAID") return false;
+      if (depFilter === "PENALIZED" && t.penaltyTotal <= 0) return false;
+      if (depFilter === "REFUNDED" && t.depositStatus !== "REFUNDED") return false;
+      if (!depSearch.trim()) return true;
+      const q = depSearch.toLowerCase();
+      return (
+        t.name.toLowerCase().includes(q) ||
+        t.shortTag.toLowerCase().includes(q) ||
+        t.code.toLowerCase().includes(q)
+      );
+    });
+
+    const handleDownloadDeposits = async () => {
+      setDepBanner(null);
+      try {
+        // 1. Native Rust save to Windows Downloads folder (works 100% inside Tauri Desktop!)
+        const saved = await apiPost<{ ok: boolean; message: string }>("/api/export/save-local", {
+          kind: "deposits",
+        });
+        if (saved.ok) setDepBanner(`✓ ${saved.message}`);
+        // 2. Also trigger standard browser CSV download
+        const resp = await fetch(`${getApiBase()}/api/export/deposits.csv`);
+        const text = await resp.text();
+        const blob = new Blob([text], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "Quyet_Toan_Coc_PEC.csv";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch {
+        setDepBanner("Lỗi khi xuất file CSV quyết toán.");
+      }
+    };
+
+    const handleApplyPenalty = async () => {
+      if (!activeTeamId) return;
+      if (penaltyMode === "MANUAL" && (!customReason.trim() || customAmount <= 0)) {
+        setDepBanner("Vui lòng nhập số tiền phạt (> 0) và lý do phạt thủ công!");
+        return;
+      }
+      const res = await apiPost<{ ok: boolean; message?: string }>("/api/deposits/penalty", {
+        teamId: activeTeamId,
+        ruleId: penaltyMode === "PRESET" ? ruleId : undefined,
+        customAmount: penaltyMode === "MANUAL" ? customAmount : undefined,
+        customReason: penaltyMode === "MANUAL" ? customReason.trim() : undefined,
+        actorName: user.name,
+      });
+      setDepBanner(res.message || "Đã áp dụng trừ cọc!");
+      if (penaltyMode === "MANUAL") setCustomReason("");
+    };
+
     return (
       <div className="space-y-5">
         <div className="hud-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2">
               <Wallet className="w-6 h-6 text-amber-400" />
-              Xử phạt & Quyết toán Tiền cọc
+              Xử phạt & Quyết toán Tiền cọc ({state.teams.length} đội)
             </h1>
             <p className="text-xs text-veloce-muted mt-1">
-              Tổng thu: <span className="text-white font-mono">{totalIn.toLocaleString("vi-VN")}đ</span> · Đã phạt:{" "}
-              <span className="text-rose-400 font-mono">-{totalPen.toLocaleString("vi-VN")}đ</span> · Thực hoàn:{" "}
-              <span className="text-emerald-300 font-mono">{(totalIn - totalPen).toLocaleString("vi-VN")}đ</span>
+              Đồng bộ tự động từ Kê khai giải ({state.config.depositPerTeam.toLocaleString("vi-VN")}đ/đội) &amp; danh sách Upload CSV.
             </p>
           </div>
-          <a
-            href={`${getApiBase()}/api/export/deposits.csv`}
+          <button
+            onClick={handleDownloadDeposits}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-veloce-blue hover:bg-veloce-cyan text-white text-sm font-bold shadow-glow"
           >
-            <Download className="w-4 h-4" /> Xuất file CSV Quyết toán (Rust)
-          </a>
+            <Download className="w-4 h-4" /> Xuất file CSV Quyết toán (Lưu Downloads)
+          </button>
         </div>
 
-        {canDo(user, "PENALTY") && (
-          <div className="hud-card rounded-2xl p-4 flex flex-wrap items-end gap-3">
-            <select
-              value={teamId}
-              onChange={(e) => setTeamId(e.target.value)}
-              className="flex-1 bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white"
-            >
-              {state.teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  [{t.shortTag}] {t.name}
-                </option>
-              ))}
-            </select>
-            <select
-              value={ruleId}
-              onChange={(e) => setRuleId(e.target.value)}
-              className="flex-1 bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white"
-            >
-              {state.penaltyRules.map((r) => (
-                <option key={r.id} value={r.id}>
-                  -{r.amount.toLocaleString("vi-VN")}đ · {r.title}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={() =>
-                apiPost("/api/deposits/penalty", { teamId, ruleId, actorName: user.name })
-              }
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500 text-white text-sm font-bold"
-            >
-              <Gavel className="w-4 h-4" /> Trừ cọc
-            </button>
+        {/* Synchronized KPI Bar */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="hud-card rounded-xl p-4">
+            <div className="text-[11px] font-mono text-veloce-muted uppercase">Cọc dự thu ({state.teams.length} đội)</div>
+            <div className="font-display text-xl font-bold text-white mt-1">{totalRequired.toLocaleString("vi-VN")}đ</div>
+          </div>
+          <div className="hud-card rounded-xl p-4">
+            <div className="text-[11px] font-mono text-veloce-muted uppercase">Đã thực thu</div>
+            <div className="font-display text-xl font-bold text-veloce-cyan mt-1">{totalIn.toLocaleString("vi-VN")}đ</div>
+          </div>
+          <div className="hud-card rounded-xl p-4">
+            <div className="text-[11px] font-mono text-veloce-muted uppercase">Tổng phạt đã trừ</div>
+            <div className="font-display text-xl font-bold text-rose-400 mt-1">-{totalPen.toLocaleString("vi-VN")}đ</div>
+          </div>
+          <div className="hud-card rounded-xl p-4">
+            <div className="text-[11px] font-mono text-veloce-muted uppercase">Thực hoàn cuối giải</div>
+            <div className="font-display text-xl font-bold text-emerald-300 mt-1">{Math.max(0, totalIn - totalPen).toLocaleString("vi-VN")}đ</div>
+          </div>
+        </div>
+
+        {depBanner && (
+          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-200 font-semibold">
+            {depBanner}
           </div>
         )}
 
+        {/* Dual Penalty Panel: Preset Rules OR Manual Custom Penalty + Reason */}
+        {canDo(user, "PENALTY") && (
+          <div className="hud-card rounded-2xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-mono uppercase text-amber-300 font-bold">
+                Áp dụng Xử phạt trừ cọc (Mẫu quy định hoặc Thủ công kèm lý do)
+              </div>
+              <div className="inline-flex rounded-xl bg-veloce-abyss p-1 border border-white/10">
+                <button
+                  onClick={() => setPenaltyMode("PRESET")}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                    penaltyMode === "PRESET" ? "bg-veloce-blue text-white" : "text-veloce-silver"
+                  }`}
+                >
+                  Mức phạt mẫu
+                </button>
+                <button
+                  onClick={() => setPenaltyMode("MANUAL")}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                    penaltyMode === "MANUAL" ? "bg-amber-400 text-slate-950" : "text-veloce-silver"
+                  }`}
+                >
+                  Trừ phạt Thủ công + Lý do
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 items-end">
+              <div>
+                <label className="text-[11px] font-mono text-veloce-muted">Chọn đội vi phạm</label>
+                <select
+                  value={activeTeamId}
+                  onChange={(e) => setTeamId(e.target.value)}
+                  className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+                >
+                  {state.teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.code} · [{t.shortTag}] {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {penaltyMode === "PRESET" ? (
+                <div className="lg:col-span-2">
+                  <label className="text-[11px] font-mono text-veloce-muted">Mức phạt theo điều lệ</label>
+                  <select
+                    value={ruleId}
+                    onChange={(e) => setRuleId(e.target.value)}
+                    className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+                  >
+                    {state.penaltyRules.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        -{r.amount.toLocaleString("vi-VN")}đ · {r.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="text-[11px] font-mono text-veloce-muted">Số tiền trừ (VNĐ)</label>
+                    <input
+                      type="number"
+                      step={10000}
+                      min={1000}
+                      value={customAmount}
+                      onChange={(e) => setCustomAmount(Number(e.target.value))}
+                      className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-mono text-veloce-muted">Lý do phạt thủ công *</label>
+                    <input
+                      value={customReason}
+                      onChange={(e) => setCustomReason(e.target.value)}
+                      placeholder="vd: Làm hỏng ghế / Tự ý đổi máy thi đấu..."
+                      className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                </>
+              )}
+
+              <button
+                onClick={handleApplyPenalty}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold h-[36px]"
+              >
+                <Gavel className="w-4 h-4" /> Áp dụng Trừ cọc
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Filter & Search Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl bg-veloce-card p-1 border border-white/10">
+            {(
+              [
+                { id: "ALL", label: `Tất cả (${state.teams.length})` },
+                { id: "UNPAID", label: "Chưa đóng cọc" },
+                { id: "PENALIZED", label: "Có bị phạt" },
+                { id: "REFUNDED", label: "Đã hoàn cọc" },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                onClick={() => setDepFilter(f.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                  depFilter === f.id ? "bg-veloce-blue text-white" : "text-veloce-silver"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <input
+            value={depSearch}
+            onChange={(e) => setDepSearch(e.target.value)}
+            placeholder="Tìm tên đội, mã bàn..."
+            className="bg-veloce-card border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white"
+          />
+        </div>
+
+        {/* Full Synchronized Teams Deposit Table */}
         <div className="hud-card rounded-2xl overflow-hidden">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-veloce-abyss/80 font-mono uppercase text-veloce-muted border-b border-white/10">
-              <tr>
-                <th className="px-4 py-3">Đội tuyển</th>
-                <th className="px-4 py-3">Cọc thu</th>
-                <th className="px-4 py-3">Phạt</th>
-                <th className="px-4 py-3">Thực hoàn</th>
-                <th className="px-4 py-3 text-right">Hoàn cọc (Admin)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              {state.teams.slice(0, 16).map((t) => (
-                <tr key={t.id}>
-                  <td className="px-4 py-3 font-semibold text-white">
-                    <span className="font-mono text-veloce-cyan mr-2">{t.code}</span>
-                    [{t.shortTag}] {t.name}
-                  </td>
-                  <td className="px-4 py-3 font-mono">{t.depositPaid.toLocaleString("vi-VN")}đ</td>
-                  <td className="px-4 py-3 font-mono text-rose-400">
-                    {t.penaltyTotal > 0 ? `-${t.penaltyTotal.toLocaleString("vi-VN")}đ` : "0đ"}
-                  </td>
-                  <td className="px-4 py-3 font-mono font-bold text-emerald-300">
-                    {Math.max(0, t.depositPaid - t.penaltyTotal).toLocaleString("vi-VN")}đ
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    {t.depositStatus === "REFUNDED" ? (
-                      <span className="text-sky-300 font-mono">✓ Đã hoàn</span>
-                    ) : canDo(user, "ADMIN_REFUND") ? (
-                      <button
-                        onClick={() =>
-                          apiPost("/api/deposits/refund", { teamId: t.id, actorName: user.name })
-                        }
-                        className="px-3 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 font-bold"
-                      >
-                        Chốt hoàn cọc
-                      </button>
-                    ) : (
-                      <span className="text-veloce-muted">Chỉ Admin</span>
-                    )}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-veloce-abyss/80 font-mono uppercase text-veloce-muted border-b border-white/10">
+                <tr>
+                  <th className="px-4 py-3">Đội tuyển</th>
+                  <th className="px-4 py-3">Yêu cầu / Đã thu</th>
+                  <th className="px-4 py-3">Trừ phạt</th>
+                  <th className="px-4 py-3">Thực hoàn</th>
+                  <th className="px-4 py-3 text-right">Thao tác Thu / Hoàn cọc</th>
                 </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {filteredTeams.map((t) => (
+                  <tr key={t.id} className="hover:bg-white/[0.02]">
+                    <td className="px-4 py-3 font-semibold text-white">
+                      <span className="font-mono text-veloce-cyan mr-2">{t.code}</span>
+                      [{t.shortTag}] {t.name}
+                    </td>
+                    <td className="px-4 py-3 font-mono">
+                      <span className={t.depositPaid > 0 ? "text-emerald-300" : "text-rose-300"}>
+                        {t.depositPaid.toLocaleString("vi-VN")}đ
+                      </span>
+                      <span className="text-veloce-muted"> / {t.depositRequired.toLocaleString("vi-VN")}đ</span>
+                    </td>
+                    <td className="px-4 py-3 font-mono text-rose-400">
+                      {t.penaltyTotal > 0 ? `-${t.penaltyTotal.toLocaleString("vi-VN")}đ` : "0đ"}
+                    </td>
+                    <td className="px-4 py-3 font-mono font-bold text-emerald-300">
+                      {Math.max(0, t.depositPaid - t.penaltyTotal).toLocaleString("vi-VN")}đ
+                    </td>
+                    <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                      {canDo(user, "PENALTY") && t.depositStatus !== "REFUNDED" && (
+                        <button
+                          onClick={() =>
+                            apiPost("/api/deposits/toggle-paid", {
+                              teamId: t.id,
+                              paid: t.depositPaid === 0,
+                              actorName: user.name,
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-veloce-blue text-veloce-silver hover:text-white font-semibold"
+                        >
+                          {t.depositPaid > 0 ? "Đánh dấu chưa cọc" : "Xác nhận đã thu"}
+                        </button>
+                      )}
+                      {t.depositStatus === "REFUNDED" ? (
+                        <span className="text-sky-300 font-mono">✓ Đã hoàn</span>
+                      ) : canDo(user, "ADMIN_REFUND") ? (
+                        <button
+                          onClick={() =>
+                            apiPost("/api/deposits/refund", { teamId: t.id, actorName: user.name })
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 font-bold"
+                        >
+                          Chốt hoàn cọc
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Deposit & Penalty History Log */}
+        <div className="hud-card rounded-2xl p-5 space-y-2.5">
+          <h2 className="font-display text-base font-bold text-white">
+            Lịch sử Trừ phạt &amp; Hoàn cọc ({state.depositLogs.length})
+          </h2>
+          {state.depositLogs.length === 0 ? (
+            <div className="text-xs text-veloce-muted">Chưa có phát sinh trừ phạt hay hoàn cọc.</div>
+          ) : (
+            <div className="space-y-1.5">
+              {state.depositLogs.slice(0, 15).map((dl) => (
+                <div key={dl.id} className="flex flex-wrap justify-between gap-2 p-2.5 rounded-xl bg-veloce-abyss/80 text-xs">
+                  <div>
+                    <span className={`font-mono font-bold mr-2 ${dl.amount < 0 ? "text-rose-400" : "text-emerald-300"}`}>
+                      {dl.amount < 0 ? `${dl.amount.toLocaleString("vi-VN")}đ` : `+${dl.amount.toLocaleString("vi-VN")}đ`}
+                    </span>
+                    <span className="font-semibold text-white">{dl.teamName}</span>
+                    <span className="text-veloce-silver ml-1.5">— {dl.reason}</span>
+                  </div>
+                  <span className="font-mono text-[11px] text-veloce-muted">
+                    {dl.createdBy} · {dl.createdAt}
+                  </span>
+                </div>
               ))}
-            </tbody>
-          </table>
+            </div>
+          )}
         </div>
       </div>
     );

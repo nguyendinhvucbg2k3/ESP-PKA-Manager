@@ -599,6 +599,13 @@ async fn setup_tournament(
     {
         let mut guard = shared.app.write().unwrap();
         guard.config = cfg.clone();
+        // Sync deposit_required & PAID deposit amounts across all teams with tournament setup
+        for t in &mut guard.teams {
+            t.deposit_required = cfg.deposit_per_team;
+            if t.deposit_status == "PAID" {
+                t.deposit_paid = cfg.deposit_per_team;
+            }
+        }
         guard.matches = rebuild_brackets_from_teams(&guard.teams, cfg.group_count, cfg.default_bo);
         push_audit(
             &mut guard,
@@ -659,11 +666,66 @@ async fn import_teams_handler(
         Ok((new_teams, report)) => {
             {
                 let mut guard = shared.app.write().unwrap();
+                let gc = guard.config.group_count;
+                let bo = guard.config.default_bo;
+                let is_tft = guard.config.discipline == "TFT";
+
                 if req.replace_existing.unwrap_or(false) {
-                    guard.teams = new_teams;
+                    guard.teams = new_teams.clone();
                 } else {
-                    guard.teams.extend(new_teams);
+                    guard.teams.extend(new_teams.clone());
                 }
+
+                // Cross-module sync: auto-assign imported teams into groups & seats if replacing, and sync TFT players!
+                if is_tft {
+                    let mut tft_players: Vec<TftPlayer> = if req.replace_existing.unwrap_or(false) {
+                        Vec::new()
+                    } else {
+                        guard.tft.players.clone()
+                    };
+                    for t in &new_teams {
+                        let p0 = t.roster.first();
+                        tft_players.push(TftPlayer {
+                            id: format!("tft-imp-{}", t.id),
+                            name: p0.map(|p| p.name.clone()).unwrap_or_else(|| t.name.clone()),
+                            student_id: String::new(),
+                            riot_id: p0
+                                .map(|p| if !p.uid.is_empty() { p.uid.clone() } else { p.ign.clone() })
+                                .unwrap_or_else(|| t.short_tag.clone()),
+                            faculty: t.faculty.clone(),
+                            total_points: 0,
+                            top1_count: 0,
+                            top4_count: 0,
+                            placements: Vec::new(),
+                            checkmate_eligible: false,
+                            is_champion: false,
+                        });
+                    }
+                    guard.tft.players = tft_players;
+                    // Rebuild 8-player lobbies for current round
+                    let round = guard.tft.current_round;
+                    let chunks: Vec<TftLobby> = guard
+                        .tft
+                        .players
+                        .chunks(8)
+                        .enumerate()
+                        .map(|(idx, ch)| {
+                            let letter = (b'A' + idx as u8) as char;
+                            TftLobby {
+                                id: format!("tft-r{}-lobby-{}", round, letter.to_ascii_lowercase()),
+                                name: format!("Ván {} · Lobby {}", round, letter),
+                                round,
+                                player_ids: ch.iter().map(|p| p.id.clone()).collect(),
+                                submitted: false,
+                                placements: HashMap::new(),
+                            }
+                        })
+                        .collect();
+                    guard.tft.lobbies = chunks;
+                } else {
+                    guard.matches = rebuild_brackets_from_teams(&guard.teams, gc, bo);
+                }
+
                 push_audit(
                     &mut guard,
                     "BTC",
@@ -671,8 +733,8 @@ async fn import_teams_handler(
                     "IMPORT GOOGLE FORM / CSV",
                     &format!("{} đội mới", report.imported_count),
                     &format!(
-                        "Trùng MSSV: {} · Trùng UID: {}",
-                        report.duplicate_student_ids.len(),
+                        "Đã đồng bộ Đội tuyển, Cọc, {} · Trùng UID: {}",
+                        if is_tft { "TFT Lobby" } else { "Nhánh đấu" },
                         report.duplicate_uids.len()
                     ),
                     None,
@@ -701,6 +763,23 @@ async fn smart_draw_handler(
         let gc = guard.config.group_count;
         let bo = guard.config.default_bo;
         let (last_t, last_g) = run_smart_random_draw(&mut guard.teams, gc, req.anti_same_faculty);
+        // Cross-module sync: rebuild Seating Map so seats always match the drawn groups & team codes!
+        let mut new_seats = Vec::new();
+        for t in &mut guard.teams {
+            let hall = if t.group == "A" || t.group == "B" { "HT1" } else { "HT2" };
+            let seat_id = format!("seat-{}-{}", hall.to_lowercase(), t.code.to_lowercase());
+            t.seat_id = Some(seat_id.clone());
+            new_seats.push(Seat {
+                id: seat_id,
+                code: t.code.clone(),
+                hall: hall.to_string(),
+                group_zone: t.group.clone(),
+                team_id: Some(t.id.clone()),
+                status: if t.checked_in { "READY".to_string() } else { "ASSIGNED".to_string() },
+                note: None,
+            });
+        }
+        guard.seats = new_seats;
         guard.matches = rebuild_brackets_from_teams(&guard.teams, gc, bo);
         guard.live_draw = LiveDrawState {
             is_drawing: req.live_draw_effect.unwrap_or(false),
@@ -1017,6 +1096,10 @@ async fn update_match_score(
             match_code = m.code.clone();
 
             if let Some(st) = req.status {
+                if st == "LIVE" {
+                    // Auto-focus OBS scoreboard on the newly started LIVE match
+                    // (handled after mutable borrow below)
+                }
                 m.status = st;
             } else if approve {
                 m.status = "COMPLETED".to_string();
@@ -1083,7 +1166,9 @@ async fn update_match_score(
 #[serde(rename_all = "camelCase")]
 struct PenaltyReq {
     team_id: String,
-    rule_id: String,
+    rule_id: Option<String>,
+    custom_amount: Option<i64>,
+    custom_reason: Option<String>,
     actor_name: String,
 }
 
@@ -1093,43 +1178,190 @@ async fn apply_penalty(
 ) -> Json<Value> {
     {
         let mut guard = shared.app.write().unwrap();
-        let rule = guard.penalty_rules.iter().find(|r| r.id == req.rule_id).cloned();
-        if let Some(r) = rule {
-            let mut log_info = None;
-            if let Some(t) = guard.teams.iter_mut().find(|t| t.id == req.team_id) {
-                t.penalty_total = (t.penalty_total + r.amount).min(t.deposit_paid);
+        let (amount, reason) = if let Some(amt) = req.custom_amount.filter(|&a| a > 0) {
+            let rsn = req
+                .custom_reason
+                .as_deref()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Phạt thủ công theo quyết định BTC")
+                .to_string();
+            (amt, rsn)
+        } else if let Some(ref rid) = req.rule_id {
+            match guard.penalty_rules.iter().find(|r| &r.id == rid) {
+                Some(r) => (r.amount, r.title.clone()),
+                None => return Json(json!({ "ok": false, "message": "Không tìm thấy mức phạt mẫu." })),
+            }
+        } else {
+            return Json(json!({ "ok": false, "message": "Vui lòng chọn mức phạt hoặc nhập số tiền phạt thủ công." }));
+        };
+
+        let mut log_info = None;
+        if let Some(t) = guard.teams.iter_mut().find(|t| t.id == req.team_id) {
+            t.penalty_total = (t.penalty_total + amount).min(t.deposit_paid.max(t.deposit_required));
+            if t.deposit_status != "REFUNDED" {
                 t.deposit_status = "PARTIAL_DEDUCTED".to_string();
-                log_info = Some((t.code.clone(), format!("[{}] {}", t.short_tag, t.name)));
             }
-            if let Some((code, name)) = log_info {
-                guard.deposit_logs.insert(
-                    0,
-                    DepositLog {
-                        id: format!("dl-{}", chrono::Utc::now().timestamp_millis()),
-                        team_id: req.team_id,
-                        team_code: code,
-                        team_name: name.clone(),
-                        log_type: "PENALTY".to_string(),
-                        amount: -r.amount,
-                        reason: r.title.clone(),
-                        created_by: req.actor_name.clone(),
-                        created_at: chrono::Local::now().format("%H:%M").to_string(),
-                    },
-                );
-                push_audit(
-                    &mut guard,
-                    &req.actor_name,
-                    RoleTier::Producer,
-                    "XỬ PHẠT TRỪ CỌC",
-                    &name,
-                    &format!("-{}đ · {}", r.amount, r.title),
-                    None,
-                );
+            log_info = Some((t.code.clone(), format!("[{}] {}", t.short_tag, t.name)));
+        }
+        if let Some((code, name)) = log_info {
+            guard.deposit_logs.insert(
+                0,
+                DepositLog {
+                    id: format!("dl-{}", chrono::Utc::now().timestamp_millis()),
+                    team_id: req.team_id,
+                    team_code: code,
+                    team_name: name.clone(),
+                    log_type: "PENALTY".to_string(),
+                    amount: -amount,
+                    reason: reason.clone(),
+                    created_by: req.actor_name.clone(),
+                    created_at: chrono::Local::now().format("%H:%M").to_string(),
+                },
+            );
+            push_audit(
+                &mut guard,
+                &req.actor_name,
+                RoleTier::Producer,
+                "XỬ PHẠT TRỪ CỌC",
+                &name,
+                &format!("-{}đ · {}", amount, reason),
+                None,
+            );
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "message": "Đã áp dụng trừ cọc & đồng bộ toàn hệ thống!" }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToggleDepositPaidReq {
+    team_id: String,
+    paid: bool,
+    actor_name: String,
+}
+
+async fn toggle_deposit_paid(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<ToggleDepositPaidReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        let req_amt = guard.config.deposit_per_team;
+        let mut t_name = String::new();
+        if let Some(t) = guard.teams.iter_mut().find(|t| t.id == req.team_id) {
+            t.deposit_required = req_amt;
+            if req.paid {
+                t.deposit_paid = req_amt;
+                t.deposit_status = if t.penalty_total > 0 {
+                    "PARTIAL_DEDUCTED".to_string()
+                } else {
+                    "PAID".to_string()
+                };
+            } else {
+                t.deposit_paid = 0;
+                t.deposit_status = "UNPAID".to_string();
             }
+            t_name = format!("[{}] {}", t.short_tag, t.name);
+        }
+        if !t_name.is_empty() {
+            push_audit(
+                &mut guard,
+                &req.actor_name,
+                RoleTier::Producer,
+                if req.paid { "XÁC NHẬN ĐÃ THU CỌC" } else { "ĐÁNH DẤU CHƯA ĐÓNG CỌC" },
+                &t_name,
+                &format!("Mức cọc giải: {}đ", req_amt),
+                None,
+            );
         }
     }
     shared.persist_and_broadcast();
     Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveExportLocalReq {
+    kind: String, // "deposits" | "template"
+}
+
+async fn save_export_to_downloads(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<SaveExportLocalReq>,
+) -> Json<Value> {
+    let downloads_dir = std::env::var("USERPROFILE")
+        .map(|p| PathBuf::from(p).join("Downloads"))
+        .unwrap_or_else(|_| PathBuf::from("."));
+    let _ = std::fs::create_dir_all(&downloads_dir);
+
+    let (filename, content) = if req.kind == "template" {
+        (
+            "Mau_Google_Form_PEC.csv".to_string(),
+            "\u{FEFF}Ten_Doi,Tag_Ngan,Khoa_Lop,Doi_Truong,SDT_Zalo,TV1_HoTen,TV1_IGN,TV1_UID,TV2_HoTen,TV2_IGN,TV2_UID,TV3_HoTen,TV3_IGN,TV3_UID,TV4_HoTen,TV4_IGN,TV4_UID,TV5_HoTen,TV5_IGN,TV5_UID,Da_Dong_Coc\n\"Đội Mẫu PEC\",\"PEC 1\",\"Khoa CNTT\",\"Nguyễn Văn A\",\"0988111222\",\"Nguyễn Văn A\",\"PEC_Top\",\"10001\",\"Trần B\",\"PEC_Jgl\",\"10002\",\"Lê C\",\"PEC_Mid\",\"10003\",\"Phạm D\",\"PEC_Ad\",\"10004\",\"Hoàng E\",\"PEC_Sp\",\"10005\",\"YES\"\n".to_string(),
+        )
+    } else {
+        let guard = shared.app.read().unwrap();
+        let mut csv = String::from("\u{FEFF}Ma,Doi_Tuyen,Khoa,Bang,Coc_Yeu_Cau,Coc_Da_Dong,Tien_Phat,Thuc_Hoan,Trang_Thai,IP_CheckIn\n");
+        for t in &guard.teams {
+            let net = (t.deposit_paid - t.penalty_total).max(0);
+            csv.push_str(&format!(
+                "{},\"{}\",\"{}\",{},{},{},{},{},{},{}\n",
+                t.code,
+                t.name,
+                t.faculty,
+                t.group,
+                t.deposit_required,
+                t.deposit_paid,
+                t.penalty_total,
+                net,
+                t.deposit_status,
+                t.checked_in_ip.as_deref().unwrap_or("")
+            ));
+        }
+        ("Quyet_Toan_Coc_PEC.csv".to_string(), csv)
+    };
+
+    let full_path = downloads_dir.join(&filename);
+    match std::fs::write(&full_path, content.as_bytes()) {
+        Ok(_) => Json(json!({
+            "ok": true,
+            "path": full_path.to_string_lossy(),
+            "message": format!("Đã lưu file thành công vào: {}", full_path.to_string_lossy())
+        })),
+        Err(e) => Json(json!({
+            "ok": false,
+            "message": format!("Không thể lưu file vào Downloads: {}", e)
+        })),
+    }
+}
+
+#[derive(Deserialize)]
+struct OpenExternalReq {
+    url: String,
+}
+
+async fn open_external_url(Json(req): Json<OpenExternalReq>) -> Json<Value> {
+    let clean = req.url.trim();
+    if !(clean.starts_with("http://") || clean.starts_with("https://")) {
+        return Json(json!({
+            "ok": false,
+            "message": "Chỉ cho phép mở đường dẫn hợp lệ (http:// hoặc https://)."
+        }));
+    }
+    // Open cleanly in Windows default web browser
+    #[cfg(target_os = "windows")]
+    let res = std::process::Command::new("cmd")
+        .args(["/C", "start", "", clean])
+        .spawn();
+    #[cfg(not(target_os = "windows"))]
+    let res = std::process::Command::new("xdg-open").arg(clean).spawn();
+
+    match res {
+        Ok(_) => Json(json!({ "ok": true, "message": "Đã mở bằng trình duyệt mặc định!" })),
+        Err(e) => Json(json!({ "ok": false, "message": format!("Không mở được trình duyệt: {}", e) })),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1845,8 +2077,11 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         .route("/api/seats/{id}", post(update_seat))
         .route("/api/matches/{id}/score", post(update_match_score))
         .route("/api/deposits/penalty", post(apply_penalty))
+        .route("/api/deposits/toggle-paid", post(toggle_deposit_paid))
         .route("/api/deposits/refund", post(mark_refunded))
         .route("/api/export/deposits.csv", get(export_deposits_csv))
+        .route("/api/export/save-local", post(save_export_to_downloads))
+        .route("/api/system/open-external", post(open_external_url))
         .route("/api/disputes", post(create_dispute))
         .route("/api/disputes/{id}/resolve", post(resolve_dispute))
         .route("/api/led", post(update_led))

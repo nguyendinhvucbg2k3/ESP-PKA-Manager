@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Account, AppState, Seat, Team, canDo } from "../types";
 import { apiPost, buildQrCheckinUrl, getApiBase } from "../api";
+import { useExternalLink } from "./ExternalLinkGuard";
 
 interface Props {
   state: AppState;
@@ -192,6 +193,7 @@ export function SeatingMapView({ state, user }: Props) {
 }
 
 export function TeamsAndQrAuditView({ state }: Props) {
+  const { openExternal } = useExternalLink();
   const [qrTeam, setQrTeam] = useState<Team | null>(null);
   const [search, setSearch] = useState("");
 
@@ -227,14 +229,12 @@ export function TeamsAndQrAuditView({ state }: Props) {
             placeholder="Tìm đội / mã bàn..."
             className="bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white"
           />
-          <a
-            href={`${getApiBase()}/checkin`}
-            target="_blank"
-            rel="noreferrer"
+          <button
+            onClick={() => openExternal(`${getApiBase()}/checkin`, "Cổng Quét QR Check-in")}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-veloce-blue hover:bg-veloce-cyan text-white text-sm font-bold shadow-glow"
           >
             <ExternalLink className="w-4 h-4" /> Mở Cổng Quét QR
-          </a>
+          </button>
         </div>
       </div>
 
@@ -380,14 +380,17 @@ export function TeamsAndQrAuditView({ state }: Props) {
               >
                 <Printer className="w-4 h-4" /> In Thẻ QR
               </button>
-              <a
-                href={buildQrCheckinUrl(state.network, qrTeam.qrToken, qrTeam.qrSig)}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                onClick={() =>
+                  openExternal(
+                    buildQrCheckinUrl(state.network, qrTeam.qrToken, qrTeam.qrSig),
+                    `Form Check-in QR [${qrTeam.shortTag}]`
+                  )
+                }
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold"
               >
                 <ExternalLink className="w-4 h-4" /> Test Form Check-in ngay
-              </a>
+              </button>
             </div>
           </div>
         </div>

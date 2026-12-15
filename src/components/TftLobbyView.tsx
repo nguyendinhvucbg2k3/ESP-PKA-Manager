@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Crown, Flame, Shuffle, CheckCircle2, RotateCcw, Tv } from "lucide-react";
 import { Account, AppState, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
+import { useExternalLink } from "./ExternalLinkGuard";
 
 interface Props {
   state: AppState;
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export function TftLobbyView({ state, user, obsMode = false }: Props) {
+  const { openExternal } = useExternalLink();
   const tft = state.tft;
   const canOps = canDo(user, "OPS_CORE");
   // Local draft placements per lobby: lobbyId -> { playerId -> rank 1..8 }
@@ -161,14 +163,12 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
             <Shuffle className="w-4 h-4" /> Xếp lại Lobby (Reseed Ván {tft.currentRound + 1})
           </button>
 
-          <a
-            href={`${getApiBase()}/obs/tft`}
-            target="_blank"
-            rel="noreferrer"
+          <button
+            onClick={() => openExternal(`${getApiBase()}/obs/tft`, "OBS Bảng Xếp Hạng TFT")}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 text-veloce-cyan text-xs font-bold border border-veloce-cyan/30"
           >
             <Tv className="w-4 h-4" /> Mở OBS BXH TFT
-          </a>
+          </button>
 
           <button
             disabled={!canOps}

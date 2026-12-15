@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Account, AppState, ImportValidationReport, TournamentConfig, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
+import { useExternalLink } from "./ExternalLinkGuard";
 
 interface Props {
   state: AppState;
@@ -90,6 +91,7 @@ const SAMPLE_CSV = `Ten_Doi,Tag_Ngan,Khoa_Lop,Doi_Truong,SDT_Zalo,Danh_Sach_Than
 "Hóa Dược Allstars","HD 2","","Bùi Thị Mai Anh","0966554433","Bùi Thị Mai Anh|HD2_Sp|99021;Nguyễn Quang Dũng|HD2_Jgl|99022;Trần Hải Đăng|HD2_Mid|99023;Lê Văn Sơn|HD2_Top|99024;Phạm Anh Khoa|HD2_Ad|99025","YES"`;
 
 export function SetupAndDrawView({ state, user }: Props) {
+  const { openExternal } = useExternalLink();
   const [subTab, setSubTab] = useState<"IMPORT" | "WIZARD" | "DRAW">("IMPORT");
   const canEdit = canDo(user, "SETUP_DRAW");
 
@@ -116,23 +118,42 @@ export function SetupAndDrawView({ state, user }: Props) {
   const [antiSameFaculty, setAntiSameFaculty] = useState(state.liveDraw.antiSameFaculty);
   const [dragTeamId, setDragTeamId] = useState<string | null>(null);
 
-  const downloadTemplate = () => {
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+
+  const downloadTemplate = async () => {
+    try {
+      const saved = await apiPost<{ ok: boolean; message: string }>("/api/export/save-local", {
+        kind: "template",
+      });
+      if (saved.ok) setImportMsg(`✓ ${saved.message}`);
+    } catch {
+      // ignore local save fallback
+    }
     const blob = new Blob(["\uFEFF" + SAMPLE_CSV], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = "Mau_Google_Form_PEC.csv";
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     URL.revokeObjectURL(url);
   };
 
-  const handleFileUpload = (file?: File) => {
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     if (!file) return;
+    setUploadedFileName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === "string") setCsvText(reader.result);
+      if (typeof reader.result === "string") {
+        setSheetUrl("");
+        setCsvText(reader.result);
+        setImportMsg(`Đã đọc file "${file.name}" (${reader.result.split(/\r?\n/).filter(Boolean).length - 1} dòng dữ liệu). Bấm 'Import' để lưu vào SQLite!`);
+      }
     };
     reader.readAsText(file, "utf-8");
+    e.target.value = ""; // Allow re-uploading same filename cleanly
   };
 
   const runImport = async () => {
@@ -140,11 +161,12 @@ export function SetupAndDrawView({ state, user }: Props) {
     setImportMsg(null);
     setReport(null);
     try {
+      const hasCsv = Boolean(csvText.trim());
       const res = await apiPost<{ ok: boolean; message?: string; report?: ImportValidationReport }>(
         "/api/import",
         {
-          googleSheetUrl: sheetUrl.trim() || undefined,
-          csvText: csvText.trim() || undefined,
+          googleSheetUrl: hasCsv ? undefined : sheetUrl.trim() || undefined,
+          csvText: hasCsv ? csvText.trim() : undefined,
           replaceExisting,
         }
       );
@@ -344,27 +366,23 @@ export function SetupAndDrawView({ state, user }: Props) {
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-veloce-muted shrink-0">Link Đăng ký:</span>
-                    <a
-                      href={state.googleForm.lastFormUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-veloce-cyan underline truncate"
+                    <button
+                      onClick={() => openExternal(state.googleForm.lastFormUrl!, "Google Form Đăng ký Giải")}
+                      className="text-veloce-cyan underline truncate text-left"
                     >
                       {state.googleForm.lastFormUrl}
-                    </a>
+                    </button>
                     <ExternalLink className="w-3.5 h-3.5 text-veloce-cyan shrink-0" />
                   </div>
                   {state.googleForm.lastEditUrl && (
                     <div className="flex items-center gap-2">
                       <span className="text-veloce-muted shrink-0">Link Sửa Form:</span>
-                      <a
-                        href={state.googleForm.lastEditUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-amber-300 underline truncate"
+                      <button
+                        onClick={() => openExternal(state.googleForm.lastEditUrl!, "Chỉnh sửa Google Form")}
+                        className="text-amber-300 underline truncate text-left"
                       >
                         {state.googleForm.lastEditUrl}
-                      </a>
+                      </button>
                     </div>
                   )}
                   {state.googleForm.lastSheetCsvUrl && (
@@ -416,13 +434,13 @@ export function SetupAndDrawView({ state, user }: Props) {
                 <label className="text-xs font-mono text-veloce-muted uppercase">
                   Cách 2: Chọn file .CSV tải từ Google Form hoặc dán nội dung CSV
                 </label>
-                <label className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-veloce-blue/25 text-veloce-cyan text-xs font-semibold cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" /> Chọn file .CSV
+                <label className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-veloce-blue/25 hover:bg-veloce-blue text-veloce-cyan hover:text-white text-xs font-semibold cursor-pointer transition">
+                  <Upload className="w-3.5 h-3.5" /> {uploadedFileName ? `File: ${uploadedFileName}` : "Chọn file .CSV"}
                   <input
                     type="file"
                     accept=".csv,text/csv"
                     className="hidden"
-                    onChange={(e) => handleFileUpload(e.target.files?.[0])}
+                    onChange={handleFileUpload}
                   />
                 </label>
               </div>
@@ -449,7 +467,10 @@ export function SetupAndDrawView({ state, user }: Props) {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setCsvText(SAMPLE_CSV)}
+                  onClick={() => {
+                    setSheetUrl("");
+                    setCsvText(SAMPLE_CSV);
+                  }}
                   className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-veloce-silver"
                 >
                   Điền CSV mẫu test
@@ -710,15 +731,15 @@ export function SetupAndDrawView({ state, user }: Props) {
               >
                 <Shuffle className="w-4 h-4" /> Random chia {groups.length} bảng ngay
               </button>
-              <a
-                href={`${getApiBase()}/live-draw`}
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => canEdit && runSmartDraw(true)}
+              <button
+                onClick={async () => {
+                  if (canEdit) await runSmartDraw(true);
+                  openExternal(`${getApiBase()}/live-draw`, "Màn hình Quay số Live Draw (LED/OBS)");
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-bold"
               >
                 <Tv className="w-4 h-4" /> Mở màn hình Quay số Live Draw (LED/OBS)
-              </a>
+              </button>
             </div>
           </div>
 

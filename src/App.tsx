@@ -34,6 +34,7 @@ import { NewcomerGuideModal, QuickStartChecklist } from "./components/Onboarding
 import { LoginView } from "./components/LoginView";
 import { ValorantVetoView } from "./components/ValorantVetoView";
 import { TftLobbyView } from "./components/TftLobbyView";
+import { useExternalLink } from "./components/ExternalLinkGuard";
 
 type TabId =
   | "overview"
@@ -52,6 +53,7 @@ type TabId =
 const TOKEN_KEY = "veloce_auth_token_v3";
 
 export function App() {
+  const { openExternal } = useExternalLink();
   const path = window.location.pathname;
   const [state, setState] = useState<AppState | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
@@ -369,14 +371,12 @@ export function App() {
             >
               <HelpCircle className="w-4 h-4" /> Hướng dẫn người mới
             </button>
-            <a
-              href={`${getApiBase()}/checkin`}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              onClick={() => openExternal(`${getApiBase()}/checkin`, "Cổng Quét QR Check-in")}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-bold transition"
             >
               <QrCode className="w-3.5 h-3.5" /> Quét QR
-            </a>
+            </button>
           </div>
         </header>
 
@@ -408,14 +408,12 @@ export function App() {
                     >
                       Import Google Form / Bốc thăm
                     </button>
-                    <a
-                      href={`${getApiBase()}/led`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 text-white text-xs font-bold"
+                    <button
+                      onClick={() => openExternal(`${getApiBase()}/led`, "Màn hình LED Hội trường 16:9")}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold"
                     >
                       <ExternalLink className="w-3.5 h-3.5" /> Mở Màn hình LED
-                    </a>
+                    </button>
                   </div>
                 </div>
 
