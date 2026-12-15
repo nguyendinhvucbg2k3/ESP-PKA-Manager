@@ -1,16 +1,42 @@
 import { AppState } from "./types";
 
-export function getApiBase(): string {
-  if (typeof window === "undefined") return "http://127.0.0.1:8080";
-  // Inside Tauri WebView (tauri:// or http://tauri.localhost), talk directly to local Axum server
-  if (
+export const CLOUD_ORIGIN = "https://esp-pka-manager-1.onrender.com";
+export const LOCAL_ORIGIN = "http://127.0.0.1:8080";
+const CONN_MODE_KEY = "pec_connection_mode_v3";
+
+export type ConnectionMode = "CLOUD" | "LOCAL";
+
+export function isDesktopRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
     window.location.protocol === "tauri:" ||
     window.location.hostname === "tauri.localhost" ||
     window.location.port === "5173"
-  ) {
-    return "http://127.0.0.1:8080";
+  );
+}
+
+export function getConnectionMode(): ConnectionMode {
+  if (typeof window === "undefined") return "CLOUD";
+  // When opened directly in a web browser via HTTPS Cloud, always CLOUD
+  if (!isDesktopRuntime() && window.location.protocol === "https:") {
+    return "CLOUD";
   }
-  // When opened via LAN IP or Cloudflare HTTPS Tunnel on phone/OBS/LED
+  const saved = localStorage.getItem(CONN_MODE_KEY);
+  if (saved === "LOCAL") return "LOCAL";
+  return "CLOUD";
+}
+
+export function setConnectionMode(mode: ConnectionMode): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(CONN_MODE_KEY, mode);
+}
+
+export function getApiBase(): string {
+  if (typeof window === "undefined") return CLOUD_ORIGIN;
+  if (isDesktopRuntime()) {
+    return getConnectionMode() === "LOCAL" ? LOCAL_ORIGIN : CLOUD_ORIGIN;
+  }
+  // When opened via browser on Cloud HTTPS or LAN IP
   return window.location.origin;
 }
 
@@ -48,19 +74,36 @@ export async function apiDelete<T = unknown>(path: string): Promise<T> {
   return res.json();
 }
 
-export function getPublicOrigin(network: AppState["network"]): string {
-  if (network.tunnelUrl) return network.tunnelUrl.replace(/\/+$/, "");
-  if (typeof window !== "undefined") {
-    const { protocol, hostname, origin } = window.location;
-    const isLocalHost =
-      protocol === "tauri:" ||
-      hostname === "localhost" ||
-      hostname === "127.0.0.1" ||
-      hostname === "tauri.localhost";
-    if (protocol === "https:" || !isLocalHost) {
-      return origin.replace(/\/+$/, "");
-    }
+export interface CloudHealthResponse {
+  ok: boolean;
+  service?: string;
+  storage?: string;
+  tursoStatus?: string;
+}
+
+export async function pingCloudHealth(timeoutMs = 12000): Promise<CloudHealthResponse | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${CLOUD_ORIGIN}/api/health`, { signal: ctrl.signal });
+    if (!res.ok) return null;
+    return (await res.json()) as CloudHealthResponse;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+export function getPublicOrigin(network: AppState["network"]): string {
+  // Desktop app in CLOUD mode or browser on Cloud HTTPS always uses Cloud HTTPS origin
+  if (getConnectionMode() === "CLOUD") {
+    if (typeof window !== "undefined" && !isDesktopRuntime() && window.location.protocol === "https:") {
+      return window.location.origin.replace(/\/+$/, "");
+    }
+    return CLOUD_ORIGIN;
+  }
+  if (network.tunnelUrl) return network.tunnelUrl.replace(/\/+$/, "");
   return `http://${network.lanIp}:${network.port}`;
 }
 

@@ -60,13 +60,6 @@ Bấm chuột phải vào `allow-firewall-lan.ps1` → **Run with PowerShell as 
 ---
 
 ## 4. Sổ tay Hướng dẫn Người mới
-
-<p align="center">
-  <a href="https://html-preview.github.io/?url=https://raw.githubusercontent.com/nguyendinhvucbg2k3/ESP-PKA-Manager/main/docs/SO_TAY_HUONG_DAN_PEC.html">
-    <strong>Xem trước Sổ tay Hướng dẫn trực tuyến</strong>
-  </a>
-</p>
-
 Mở trực tiếp file **[docs/SO_TAY_HUONG_DAN_PEC.html](docs/SO_TAY_HUONG_DAN_PEC.html)** bằng trình duyệt (có thể bấm `Ctrl + P` → *Save as PDF* để in phát cho Ban Tổ Chức!).
 
 ---

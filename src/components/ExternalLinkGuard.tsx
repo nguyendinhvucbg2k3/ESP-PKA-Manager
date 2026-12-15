@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState } from "react";
-import { AlertTriangle, ExternalLink, Globe, ShieldCheck, X } from "lucide-react";
-import { apiPost } from "../api";
+import { AlertTriangle, Cloud, ExternalLink, Globe, ShieldCheck, X } from "lucide-react";
+import { CLOUD_ORIGIN, LOCAL_ORIGIN, isDesktopRuntime } from "../api";
 
 interface PendingLink {
   url: string;
@@ -31,18 +31,15 @@ export function ExternalLinkProvider({ children }: { children: React.ReactNode }
   const confirmOpen = async () => {
     if (!pending) return;
     const url = pending.url;
-    const isDesktopLocal =
-      window.location.protocol === "tauri:" ||
-      window.location.hostname === "tauri.localhost" ||
-      window.location.hostname === "127.0.0.1" ||
-      window.location.hostname === "localhost";
-
-    if (isDesktopLocal) {
+    if (isDesktopRuntime()) {
       try {
-        const res = await apiPost<{ ok: boolean; message: string }>(
-          "/api/system/open-external",
-          { url }
-        );
+        // Always use the local embedded Windows Rust helper to launch default browser
+        const resp = await fetch(`${LOCAL_ORIGIN}/api/system/open-external`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        const res = (await resp.json()) as { ok?: boolean };
         if (res.ok) {
           setPending(null);
           return;
@@ -55,6 +52,7 @@ export function ExternalLinkProvider({ children }: { children: React.ReactNode }
     setPending(null);
   };
 
+  const isCloudHost = pending?.url.startsWith(CLOUD_ORIGIN);
   const isLocalHost =
     pending?.url.includes("127.0.0.1") ||
     pending?.url.includes("localhost") ||
@@ -102,7 +100,11 @@ export function ExternalLinkProvider({ children }: { children: React.ReactNode }
 
             <div className="p-3 rounded-xl bg-veloce-abyss border border-white/15 space-y-1.5">
               <div className="flex items-center gap-1.5 text-[11px] font-mono">
-                {isLocalHost ? (
+                {isCloudHost ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-300">
+                    <Cloud className="w-3.5 h-3.5" /> Máy chủ Cloud PEC (HTTPS 24/7)
+                  </span>
+                ) : isLocalHost ? (
                   <span className="inline-flex items-center gap-1 text-emerald-300">
                     <ShieldCheck className="w-3.5 h-3.5" /> Máy chủ nội bộ PEC (LAN/Local)
                   </span>

@@ -17,9 +17,24 @@ import {
   Crown,
   LogOut,
   BellRing,
+  Cloud,
+  CheckCircle2,
+  Loader2,
+  HardDrive,
 } from "lucide-react";
 import { Account, AppState, TIER_STYLE, canDo } from "./types";
-import { apiGet, apiPost, getApiBase, getWsUrl } from "./api";
+import {
+  CLOUD_ORIGIN,
+  ConnectionMode,
+  apiGet,
+  apiPost,
+  getApiBase,
+  getConnectionMode,
+  getWsUrl,
+  isDesktopRuntime,
+  pingCloudHealth,
+  setConnectionMode,
+} from "./api";
 import { SetupAndDrawView } from "./components/SetupAndDrawView";
 import { TreeBracketView } from "./components/TreeBracketView";
 import { SeatingMapView, TeamsAndQrAuditView } from "./components/SeatingAndQrView";
@@ -60,6 +75,16 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
 
+  // Connection Mode (CLOUD default on Desktop & Web, LOCAL LAN optional offline failover)
+  const [connMode, setConnMode] = useState<ConnectionMode>(() => getConnectionMode());
+  const [wakeStage, setWakeStage] = useState<1 | 2 | 3>(1);
+  const [wakeProgress, setWakeProgress] = useState<number>(12);
+  const [wakeElapsed, setWakeElapsed] = useState<number>(0);
+  const [wakeAttempts, setWakeAttempts] = useState<number>(1);
+  const [wakeDetail, setWakeDetail] = useState<string>(
+    "Đang gửi tín hiệu đánh thức máy chủ Cloud Render (esp-pka-manager-1.onrender.com)..."
+  );
+
   // Auth & Remember-Me Session Persistence
   const [currentUser, setCurrentUser] = useState<Account | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
@@ -70,12 +95,36 @@ export function App() {
     path === "/led" ||
     path === "/live-draw";
 
-  // Auto-restore saved session (localStorage if Remember Me checked, else sessionStorage)
+  const switchConnMode = (next: ConnectionMode) => {
+    setConnectionMode(next);
+    setConnMode(next);
+    window.location.reload();
+  };
+
+  // Live elapsed timer + smooth progress while waking up Cloud Render
+  useEffect(() => {
+    if (state) return;
+    const t = setInterval(() => {
+      setWakeElapsed((sec) => {
+        const next = sec + 1;
+        setWakeProgress((prev) => {
+          if (wakeStage === 1) return Math.min(72, Math.max(prev, 12 + next * 1.4));
+          if (wakeStage === 2) return Math.min(94, Math.max(prev, 78 + next * 0.5));
+          return 100;
+        });
+        return next;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [state, wakeStage]);
+
+  // Auto-restore saved session AFTER server is awake & state is loaded
   useEffect(() => {
     if (isStandalonePublicRoute) {
       setAuthChecking(false);
       return;
     }
+    if (!state) return;
     const savedToken =
       localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
     if (!savedToken) {
@@ -93,26 +142,20 @@ export function App() {
           sessionStorage.removeItem(TOKEN_KEY);
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        // Keep token on transient network hiccup; only clear on explicit 401/ok:false
+      })
       .finally(() => setAuthChecking(false));
-  }, [isStandalonePublicRoute]);
+  }, [isStandalonePublicRoute, Boolean(state)]);
 
-  // Load initial state + subscribe to Rust WebSocket for <10ms realtime sync
+  // Boot sequence: Auto Wake-up Cloud Render (if CLOUD) -> Load initial state -> Subscribe WebSocket -> Keep-Alive Ping
   useEffect(() => {
     let ws: WebSocket | null = null;
+    let keepAliveTimer: number | null = null;
     let alive = true;
 
-    const load = async () => {
-      try {
-        const s = await apiGet<AppState>("/api/state");
-        if (alive) setState(s);
-      } catch {
-        // retry via WS
-      }
-    };
-    load();
-
     const connectWs = () => {
+      if (!alive) return;
       ws = new WebSocket(getWsUrl());
       ws.onopen = () => alive && setWsConnected(true);
       ws.onmessage = (ev) => {
@@ -126,26 +169,186 @@ export function App() {
       ws.onclose = () => {
         if (!alive) return;
         setWsConnected(false);
-        setTimeout(connectWs, 2000);
+        setTimeout(connectWs, 2500);
       };
     };
-    connectWs();
+
+    const boot = async () => {
+      if (connMode === "CLOUD") {
+        let attempt = 0;
+        while (alive) {
+          attempt += 1;
+          setWakeAttempts(attempt);
+          setWakeStage(1);
+          setWakeDetail(
+            attempt === 1
+              ? "Đang gửi tín hiệu đánh thức máy chủ Cloud Render (tối đa ~30–50 giây nếu vừa ngủ đông)..."
+              : `Đang khởi động lại container Cloud Render (lần thử #${attempt}) — vui lòng đợi trong giây lát...`
+          );
+          const health = await pingCloudHealth(12000);
+          if (!alive) return;
+          if (health?.ok) {
+            setWakeStage(2);
+            setWakeProgress(84);
+            setWakeDetail(
+              `Cloud đã thức dậy (${health.tursoStatus || health.storage || "Turso Cloud"}) — đang tải dữ liệu giải đấu...`
+            );
+            try {
+              const s = await apiGet<AppState>("/api/state");
+              if (!alive) return;
+              setWakeStage(3);
+              setWakeProgress(100);
+              setState(s);
+              connectWs();
+              // Keep Render awake every 4 minutes while Desktop App is open
+              keepAliveTimer = window.setInterval(() => {
+                pingCloudHealth(8000).catch(() => {});
+              }, 240000);
+              return;
+            } catch {
+              // retry state fetch
+            }
+          }
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      } else {
+        // LOCAL LAN Offline Mode
+        setWakeDetail("Đang kết nối máy chủ Rust cục bộ (127.0.0.1:8080)...");
+        while (alive) {
+          try {
+            const s = await apiGet<AppState>("/api/state");
+            if (!alive) return;
+            setWakeProgress(100);
+            setState(s);
+            connectWs();
+            return;
+          } catch {
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+        }
+      }
+    };
+
+    boot();
 
     return () => {
       alive = false;
       ws?.close();
+      if (keepAliveTimer !== null) clearInterval(keepAliveTimer);
     };
-  }, []);
+  }, [connMode]);
 
   // Standalone routes served directly by Rust Axum for Phone / OBS / LED
   if (path === "/checkin") return <QrCheckinPage />;
 
   if (!state) {
+    const mins = String(Math.floor(wakeElapsed / 60)).padStart(2, "0");
+    const secs = String(wakeElapsed % 60).padStart(2, "0");
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-veloce-abyss text-veloce-frost gap-3">
-        <img src="/pec-logo.png" alt="PEC" className="w-12 h-12 animate-pulse" />
-        <div className="font-mono text-sm text-veloce-cyan">
-          Đang kết nối hệ thống PEC Esports Ops...
+      <div className="min-h-screen flex items-center justify-center bg-veloce-abyss text-veloce-frost p-6">
+        <div className="hud-card-active rounded-3xl max-w-lg w-full p-7 space-y-6 border border-veloce-cyan/40">
+          <div className="flex items-center gap-4">
+            <img src="/pec-logo.png" alt="PEC" className="w-14 h-14 rounded-2xl shadow-glow" />
+            <div>
+              <div className="text-[11px] font-mono uppercase tracking-widest text-veloce-cyan">
+                PHENIKAA ESPORTS CLUB · {connMode === "CLOUD" ? "CLOUD 24/7" : "LAN OFFLINE"}
+              </div>
+              <h1 className="font-display text-2xl font-bold text-white">
+                {connMode === "CLOUD"
+                  ? "Đang khởi tạo máy chủ Cloud PEC..."
+                  : "Đang kết nối máy chủ LAN cục bộ..."}
+              </h1>
+            </div>
+          </div>
+
+          {/* Animated Progress Bar */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs font-mono">
+              <span className="text-amber-300 font-bold">
+                Tiến độ khởi tạo: {Math.round(wakeProgress)}%
+              </span>
+              <span className="text-veloce-silver">
+                Thời gian: {mins}:{secs} · Lần thử #{wakeAttempts}
+              </span>
+            </div>
+            <div className="w-full h-3 rounded-full bg-veloce-abyss border border-white/15 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-veloce-blue via-veloce-cyan to-emerald-400 transition-all duration-500"
+                style={{ width: `${Math.round(wakeProgress)}%` }}
+              />
+            </div>
+            <p className="text-xs text-veloce-silver leading-relaxed">{wakeDetail}</p>
+          </div>
+
+          {/* 3-Step Live Wake-up Checklist */}
+          {connMode === "CLOUD" && (
+            <div className="space-y-2.5 bg-veloce-abyss/80 border border-white/10 rounded-2xl p-4 text-xs">
+              {[
+                {
+                  step: 1,
+                  label: "Đánh thức máy chủ Cloud Render (esp-pka-manager-1.onrender.com)",
+                },
+                {
+                  step: 2,
+                  label: "Xác nhận kết nối CSDL vĩnh viễn Turso Cloud (pec-ops)",
+                },
+                {
+                  step: 3,
+                  label: "Tải dữ liệu giải đấu & khôi phục phiên đăng nhập tự động",
+                },
+              ].map((item) => {
+                const done = wakeStage > item.step;
+                const active = wakeStage === item.step;
+                return (
+                  <div key={item.step} className="flex items-center gap-2.5">
+                    {done ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    ) : active ? (
+                      <Loader2 className="w-4 h-4 text-veloce-cyan animate-spin shrink-0" />
+                    ) : (
+                      <span className="w-4 h-4 rounded-full border border-white/20 shrink-0" />
+                    )}
+                    <span
+                      className={
+                        done
+                          ? "text-emerald-300 font-semibold"
+                          : active
+                          ? "text-white font-semibold"
+                          : "text-veloce-muted"
+                      }
+                    >
+                      {item.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Instant Offline LAN Failover Switch (Desktop only) */}
+          {isDesktopRuntime() && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+              <span className="text-[11px] text-veloce-muted">
+                {connMode === "CLOUD"
+                  ? "Mất mạng tại hội trường? Chuyển LAN nội bộ ngay:"
+                  : "Muốn dùng lại dữ liệu Cloud 24/7?"}
+              </span>
+              <button
+                onClick={() => switchConnMode(connMode === "CLOUD" ? "LOCAL" : "CLOUD")}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-amber-300 transition"
+              >
+                {connMode === "CLOUD" ? (
+                  <>
+                    <HardDrive className="w-3.5 h-3.5" /> Dùng LAN Offline (0ms)
+                  </>
+                ) : (
+                  <>
+                    <Cloud className="w-3.5 h-3.5" /> Kết nối Cloud 24/7
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -350,19 +553,33 @@ export function App() {
       <div className="flex-1 min-w-0 flex flex-col overflow-x-hidden">
         {/* Pro Top Command Bar */}
         <header className="sticky top-0 z-20 px-6 py-3 bg-[#060D1A]/90 border-b border-white/10 backdrop-blur-xl flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs font-mono">
-            {window.location.protocol === "https:" ? (
-              <span className="px-2.5 py-1 rounded-lg bg-veloce-card border border-emerald-500/30 text-veloce-silver">
-                Cloud Live: <strong className="text-emerald-300">{window.location.host}</strong>
+          <div className="flex items-center gap-2 text-xs font-mono">
+            {connMode === "CLOUD" ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/35 text-veloce-silver">
+                <Cloud className="w-3.5 h-3.5 text-emerald-300" />
+                Cloud Live:{" "}
+                <strong className="text-emerald-300">
+                  {CLOUD_ORIGIN.replace(/^https?:\/\//, "")}
+                </strong>
               </span>
             ) : (
-              <span className="px-2.5 py-1 rounded-lg bg-veloce-card border border-white/10 text-veloce-silver">
-                IP Hội trường: <strong className="text-emerald-300">{state.network.lanIp}:{state.network.port}</strong>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-400/35 text-veloce-silver">
+                <HardDrive className="w-3.5 h-3.5 text-amber-300" />
+                LAN Offline:{" "}
+                <strong className="text-amber-300">
+                  {state.network.lanIp}:{state.network.port}
+                </strong>
               </span>
             )}
-            <span className="hidden md:inline-block px-2.5 py-1 rounded-lg bg-veloce-card border border-white/10 text-veloce-silver">
-              WAN: <strong className="text-veloce-cyan">{state.network.publicWanIp}</strong>
-            </span>
+            {isDesktopRuntime() && (
+              <button
+                onClick={() => switchConnMode(connMode === "CLOUD" ? "LOCAL" : "CLOUD")}
+                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] text-veloce-cyan transition"
+                title="Chuyển đổi giữa Cloud 24/7 và LAN Offline"
+              >
+                {connMode === "CLOUD" ? "Chuyển LAN" : "Về Cloud 24/7"}
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
