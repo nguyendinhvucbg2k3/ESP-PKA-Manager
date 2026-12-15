@@ -31,6 +31,8 @@ fn turso_http_url() -> Option<String> {
     let clean = raw.trim().trim_end_matches('/');
     let https = if let Some(rest) = clean.strip_prefix("libsql://") {
         format!("https://{}", rest)
+    } else if let Some(rest) = clean.strip_prefix("turso://") {
+        format!("https://{}", rest)
     } else {
         clean.to_string()
     };
