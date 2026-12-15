@@ -263,8 +263,9 @@ export function NetworkAndBroadcastView({ state, user }: Props) {
           </h2>
           <div className="space-y-2 text-xs font-mono">
             {[
-              { label: "OBS Nhánh đấu Cây (Nền trong suốt)", path: "/obs/bracket" },
-              { label: "OBS Thanh Tỉ số In-game Live", path: "/obs/scoreboard" },
+              { label: "OBS Nhánh đấu / Bảng đấu Live (Theo Game & Thể thức)", path: "/obs/bracket" },
+              { label: "OBS Bảng Xếp Hạng (Vòng bảng / Swiss / TFT)", path: "/obs/standings" },
+              { label: "OBS Thanh Tỉ số In-game Live (Theo Game)", path: "/obs/scoreboard" },
               { label: "OBS Trận đấu tiếp theo", path: "/obs/next" },
               { label: "OBS VALORANT Map Veto Live", path: "/obs/veto" },
               { label: "OBS TFT Bảng Xếp Hạng (8→1)", path: "/obs/tft" },

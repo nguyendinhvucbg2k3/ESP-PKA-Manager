@@ -389,8 +389,380 @@ pub fn run_smart_random_draw(
     (last_team, last_group)
 }
 
-/// Rebuilds the 8-team Double Elimination tree per group from the current team assignments
+/// Wrapper kept for backward compatibility (defaults to Double Elimination)
 pub fn rebuild_brackets_from_teams(teams: &[Team], group_count: u32, default_bo: u32) -> Vec<MatchNode> {
+    rebuild_matches_for_format(teams, group_count, default_bo, "DE")
+}
+
+/// Format-aware tournament schedule / bracket builder:
+/// - "DE": Double Elimination (Upper + Lower + Grand Final)
+/// - "SE": Single Elimination (Knockout tree per group + Grand Final)
+/// - "RR": Round Robin (Circle-method group stage matches)
+/// - "SWISS": Swiss System Round 1 pairings (0-0), expandable via generate_next_swiss_round()
+pub fn rebuild_matches_for_format(
+    teams: &[Team],
+    group_count: u32,
+    default_bo: u32,
+    format: &str,
+) -> Vec<MatchNode> {
+    let fmt = format.trim().to_uppercase();
+    match fmt.as_str() {
+        "RR" | "ROUND_ROBIN" => build_round_robin_matches(teams, group_count, default_bo),
+        "SWISS" => build_swiss_round1_matches(teams, default_bo),
+        "SE" | "SINGLE_ELIM" => build_single_elim_matches(teams, group_count, default_bo),
+        _ => build_double_elim_matches(teams, group_count, default_bo),
+    }
+}
+
+fn build_round_robin_matches(teams: &[Team], group_count: u32, default_bo: u32) -> Vec<MatchNode> {
+    let mut matches = Vec::new();
+    let group_names: Vec<String> = (0..group_count.clamp(1, 8))
+        .map(|i| ((b'A' + i as u8) as char).to_string())
+        .collect();
+
+    for g in &group_names {
+        let mut gt: Vec<Option<String>> = teams
+            .iter()
+            .filter(|t| &t.group == g)
+            .map(|t| Some(t.id.clone()))
+            .collect();
+        if gt.len() < 2 {
+            continue;
+        }
+        if gt.len() % 2 == 1 {
+            gt.push(None); // BYE slot
+        }
+        let n = gt.len();
+        let rounds = n - 1;
+        let gl = g.to_lowercase();
+        let mut rotating = gt;
+
+        for r in 0..rounds {
+            let mut slot = 0u32;
+            for i in 0..(n / 2) {
+                let a = rotating[i].clone();
+                let b = rotating[n - 1 - i].clone();
+                if a.is_some() && b.is_some() {
+                    slot += 1;
+                    let hr = 9 + (r / 2);
+                    let min = (r % 2) * 30 + (slot as usize * 5) % 25;
+                    matches.push(MatchNode {
+                        id: format!("m-{}-rr{}-{}", gl, r + 1, slot),
+                        code: format!("{}-RR{}-{:02}", g, r + 1, slot),
+                        group: g.clone(),
+                        bracket_side: "ROUND_ROBIN".to_string(),
+                        round: (r + 1) as u32,
+                        slot_index: slot - 1,
+                        round_label: format!("Vòng {} · Bảng {}", r + 1, g),
+                        team_a_id: a,
+                        team_b_id: b,
+                        score_a: 0,
+                        score_b: 0,
+                        best_of: default_bo,
+                        status: "SCHEDULED".to_string(),
+                        seat_code: Some(format!("Bàn {}{}", g, slot)),
+                        scheduled_time: format!("{:02}:{:02}", hr, min),
+                        winner_id: None,
+                        next_win_match_id: None,
+                        next_win_slot: None,
+                        next_lose_match_id: None,
+                        next_lose_slot: None,
+                        proof_image: None,
+                        updated_by: None,
+                        map_scores: Vec::new(),
+                    });
+                }
+            }
+            // Rotate all except index 0
+            if n > 2 {
+                let last = rotating.pop().unwrap();
+                rotating.insert(1, last);
+            }
+        }
+    }
+    matches
+}
+
+fn build_swiss_round1_matches(teams: &[Team], default_bo: u32) -> Vec<MatchNode> {
+    let mut active: Vec<&Team> = teams.iter().collect();
+    active.sort_by_key(|t| (t.group.clone(), t.seed));
+    let mut matches = Vec::new();
+    let pair_count = active.len() / 2;
+    for i in 0..pair_count {
+        let a = &active[i * 2];
+        let b = &active[i * 2 + 1];
+        matches.push(MatchNode {
+            id: format!("m-sw-r1-{}", i + 1),
+            code: format!("SW1-{:02}", i + 1),
+            group: "SWISS".to_string(),
+            bracket_side: "SWISS".to_string(),
+            round: 1,
+            slot_index: i as u32,
+            round_label: "Vòng 1 · Swiss (0-0)".to_string(),
+            team_a_id: Some(a.id.clone()),
+            team_b_id: Some(b.id.clone()),
+            score_a: 0,
+            score_b: 0,
+            best_of: default_bo,
+            status: "SCHEDULED".to_string(),
+            seat_code: Some(format!("Bàn S{}", i + 1)),
+            scheduled_time: format!("09:{:02}", (i * 5) % 55),
+            winner_id: None,
+            next_win_match_id: None,
+            next_win_slot: None,
+            next_lose_match_id: None,
+            next_lose_slot: None,
+            proof_image: None,
+            updated_by: None,
+            map_scores: Vec::new(),
+        });
+    }
+    matches
+}
+
+pub fn generate_next_swiss_round(
+    teams: &[Team],
+    existing_matches: &[MatchNode],
+    default_bo: u32,
+) -> Vec<MatchNode> {
+    let max_round = existing_matches
+        .iter()
+        .filter(|m| m.bracket_side == "SWISS")
+        .map(|m| m.round)
+        .max()
+        .unwrap_or(0);
+    let next_round = max_round + 1;
+
+    // Tally wins & losses from completed Swiss matches + track played pairs
+    let mut wins: HashMap<String, u32> = HashMap::new();
+    let mut losses: HashMap<String, u32> = HashMap::new();
+    let mut played: HashSet<(String, String)> = HashSet::new();
+
+    for m in existing_matches.iter().filter(|m| m.bracket_side == "SWISS") {
+        if let (Some(a), Some(b)) = (&m.team_a_id, &m.team_b_id) {
+            played.insert((a.clone(), b.clone()));
+            played.insert((b.clone(), a.clone()));
+            if m.status == "COMPLETED" {
+                if let Some(ref w) = m.winner_id {
+                    *wins.entry(w.clone()).or_insert(0) += 1;
+                    let loser = if w == a { b } else { a };
+                    *losses.entry(loser.clone()).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+
+    // Active teams (not yet 3-0 or 0-3 eliminated in standard 3-win Swiss)
+    let mut pool: Vec<&Team> = teams
+        .iter()
+        .filter(|t| {
+            let w = *wins.get(&t.id).unwrap_or(&0);
+            let l = *losses.get(&t.id).unwrap_or(&0);
+            w < 3 && l < 3
+        })
+        .collect();
+
+    // Sort by (wins desc, losses asc, seed asc) so same-record teams pair together
+    pool.sort_by(|a, b| {
+        let wa = *wins.get(&a.id).unwrap_or(&0);
+        let wb = *wins.get(&b.id).unwrap_or(&0);
+        let la = *losses.get(&a.id).unwrap_or(&0);
+        let lb = *losses.get(&b.id).unwrap_or(&0);
+        wb.cmp(&wa).then_with(|| la.cmp(&lb)).then_with(|| a.seed.cmp(&b.seed))
+    });
+
+    let mut used = HashSet::new();
+    let mut new_matches = Vec::new();
+    let mut slot = 0u32;
+
+    for i in 0..pool.len() {
+        let a = pool[i];
+        if used.contains(&a.id) {
+            continue;
+        }
+        // Prefer opponent not played yet
+        let mut chosen: Option<&Team> = None;
+        for j in (i + 1)..pool.len() {
+            let b = pool[j];
+            if !used.contains(&b.id) && !played.contains(&(a.id.clone(), b.id.clone())) {
+                chosen = Some(b);
+                break;
+            }
+        }
+        // Fallback to first available opponent if rematch unavoidable
+        if chosen.is_none() {
+            for j in (i + 1)..pool.len() {
+                let b = pool[j];
+                if !used.contains(&b.id) {
+                    chosen = Some(b);
+                    break;
+                }
+            }
+        }
+        if let Some(b) = chosen {
+            used.insert(a.id.clone());
+            used.insert(b.id.clone());
+            slot += 1;
+            let wa = *wins.get(&a.id).unwrap_or(&0);
+            let la = *losses.get(&a.id).unwrap_or(&0);
+            new_matches.push(MatchNode {
+                id: format!("m-sw-r{}-{}", next_round, slot),
+                code: format!("SW{}-{:02}", next_round, slot),
+                group: "SWISS".to_string(),
+                bracket_side: "SWISS".to_string(),
+                round: next_round,
+                slot_index: slot - 1,
+                round_label: format!("Vòng {} · Nhánh ({}-{})", next_round, wa, la),
+                team_a_id: Some(a.id.clone()),
+                team_b_id: Some(b.id.clone()),
+                score_a: 0,
+                score_b: 0,
+                best_of: if wa == 2 || la == 2 { 3 } else { default_bo },
+                status: "SCHEDULED".to_string(),
+                seat_code: Some(format!("Bàn S{}", slot)),
+                scheduled_time: format!("{:02}:{:02}", 9 + next_round, (slot * 5) % 55),
+                winner_id: None,
+                next_win_match_id: None,
+                next_win_slot: None,
+                next_lose_match_id: None,
+                next_lose_slot: None,
+                proof_image: None,
+                updated_by: None,
+                map_scores: Vec::new(),
+            });
+        }
+    }
+    new_matches
+}
+
+fn build_single_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) -> Vec<MatchNode> {
+    let mut matches = Vec::new();
+    let group_names: Vec<String> = (0..group_count.clamp(1, 8))
+        .map(|i| ((b'A' + i as u8) as char).to_string())
+        .collect();
+
+    for g in &group_names {
+        let mut gt: Vec<&Team> = teams.iter().filter(|t| &t.group == g).collect();
+        gt.sort_by_key(|t| t.seed);
+        let gl = g.to_lowercase();
+
+        // R1 (Tứ kết bảng — 4 trận)
+        for i in 0..4usize {
+            let m_idx = i + 1;
+            matches.push(MatchNode {
+                id: format!("m-{}-u1-{}", gl, m_idx),
+                code: format!("{}-QF-0{}", g, m_idx),
+                group: g.clone(),
+                bracket_side: "UPPER".to_string(),
+                round: 1,
+                slot_index: i as u32,
+                round_label: "Vòng 1 · Loại trực tiếp".to_string(),
+                team_a_id: gt.get(i * 2).map(|t| t.id.clone()),
+                team_b_id: gt.get(i * 2 + 1).map(|t| t.id.clone()),
+                score_a: 0,
+                score_b: 0,
+                best_of: default_bo,
+                status: "SCHEDULED".to_string(),
+                seat_code: Some(format!("{}{} – {}{}", g, i * 2 + 1, g, i * 2 + 2)),
+                scheduled_time: format!("09:{:02}", m_idx * 10),
+                winner_id: None,
+                next_win_match_id: Some(format!("m-{}-u2-{}", gl, (i / 2) + 1)),
+                next_win_slot: Some(if i % 2 == 0 { "A" } else { "B" }.to_string()),
+                next_lose_match_id: None,
+                next_lose_slot: None,
+                proof_image: None,
+                updated_by: None,
+                map_scores: Vec::new(),
+            });
+        }
+
+        // R2 (Bán kết bảng — 2 trận)
+        for i in 0..2usize {
+            let m_idx = i + 1;
+            matches.push(MatchNode {
+                id: format!("m-{}-u2-{}", gl, m_idx),
+                code: format!("{}-SF-0{}", g, m_idx),
+                group: g.clone(),
+                bracket_side: "UPPER".to_string(),
+                round: 2,
+                slot_index: i as u32,
+                round_label: "Bán kết Bảng".to_string(),
+                team_a_id: None,
+                team_b_id: None,
+                score_a: 0,
+                score_b: 0,
+                best_of: default_bo.max(3),
+                status: "SCHEDULED".to_string(),
+                seat_code: Some(format!("{}{} – {}{}", g, i * 2 + 1, g, i * 2 + 2)),
+                scheduled_time: "10:30".to_string(),
+                winner_id: None,
+                next_win_match_id: Some(format!("m-{}-u3-1", gl)),
+                next_win_slot: Some(if i == 0 { "A" } else { "B" }.to_string()),
+                next_lose_match_id: None,
+                next_lose_slot: None,
+                proof_image: None,
+                updated_by: None,
+                map_scores: Vec::new(),
+            });
+        }
+
+        // R3 (Chung kết bảng — 1 trận)
+        matches.push(MatchNode {
+            id: format!("m-{}-u3-1", gl),
+            code: format!("{}-FIN-01", g),
+            group: g.clone(),
+            bracket_side: "UPPER".to_string(),
+            round: 3,
+            slot_index: 0,
+            round_label: "Chung kết Bảng".to_string(),
+            team_a_id: None,
+            team_b_id: None,
+            score_a: 0,
+            score_b: 0,
+            best_of: 3,
+            status: "SCHEDULED".to_string(),
+            seat_code: Some(format!("STAGE {}", g)),
+            scheduled_time: "11:45".to_string(),
+            winner_id: None,
+            next_win_match_id: Some("m-grand-final".to_string()),
+            next_win_slot: Some(if g == "A" || g == "B" { "A" } else { "B" }.to_string()),
+            next_lose_match_id: None,
+            next_lose_slot: None,
+            proof_image: None,
+            updated_by: None,
+            map_scores: Vec::new(),
+        });
+    }
+
+    matches.push(MatchNode {
+        id: "m-grand-final".to_string(),
+        code: "GF-01".to_string(),
+        group: "PLAYOFFS".to_string(),
+        bracket_side: "GRAND_FINAL".to_string(),
+        round: 4,
+        slot_index: 0,
+        round_label: "Chung kết Tổng (BO5)".to_string(),
+        team_a_id: None,
+        team_b_id: None,
+        score_a: 0,
+        score_b: 0,
+        best_of: 5,
+        status: "SCHEDULED".to_string(),
+        seat_code: Some("MAIN STAGE".to_string()),
+        scheduled_time: "16:30".to_string(),
+        winner_id: None,
+        next_win_match_id: None,
+        next_win_slot: None,
+        next_lose_match_id: None,
+        next_lose_slot: None,
+        proof_image: None,
+        updated_by: None,
+        map_scores: Vec::new(),
+    });
+    matches
+}
+
+fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) -> Vec<MatchNode> {
     let mut matches = Vec::new();
     let group_names: Vec<String> = (0..group_count.clamp(1, 8))
         .map(|i| ((b'A' + i as u8) as char).to_string())
@@ -429,6 +801,7 @@ pub fn rebuild_brackets_from_teams(teams: &[Team], group_count: u32, default_bo:
                 next_lose_slot: Some(if i % 2 == 0 { "A" } else { "B" }.to_string()),
                 proof_image: None,
                 updated_by: None,
+                map_scores: Vec::new(),
             });
         }
 
@@ -458,6 +831,7 @@ pub fn rebuild_brackets_from_teams(teams: &[Team], group_count: u32, default_bo:
                 next_lose_slot: Some("A".to_string()),
                 proof_image: None,
                 updated_by: None,
+                map_scores: Vec::new(),
             });
         }
 
@@ -485,6 +859,7 @@ pub fn rebuild_brackets_from_teams(teams: &[Team], group_count: u32, default_bo:
             next_lose_slot: Some("A".to_string()),
             proof_image: None,
             updated_by: None,
+            map_scores: Vec::new(),
         });
 
         // Lower R1 (2 matches)
@@ -513,6 +888,7 @@ pub fn rebuild_brackets_from_teams(teams: &[Team], group_count: u32, default_bo:
                 next_lose_slot: None,
                 proof_image: None,
                 updated_by: None,
+                map_scores: Vec::new(),
             });
         }
 
@@ -542,6 +918,7 @@ pub fn rebuild_brackets_from_teams(teams: &[Team], group_count: u32, default_bo:
                 next_lose_slot: None,
                 proof_image: None,
                 updated_by: None,
+                map_scores: Vec::new(),
             });
         }
 
@@ -569,6 +946,7 @@ pub fn rebuild_brackets_from_teams(teams: &[Team], group_count: u32, default_bo:
             next_lose_slot: None,
             proof_image: None,
             updated_by: None,
+            map_scores: Vec::new(),
         });
     }
 
@@ -595,6 +973,7 @@ pub fn rebuild_brackets_from_teams(teams: &[Team], group_count: u32, default_bo:
         next_lose_slot: None,
         proof_image: None,
         updated_by: None,
+        map_scores: Vec::new(),
     });
 
     matches

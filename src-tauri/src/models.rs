@@ -125,6 +125,15 @@ pub struct Seat {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MapScore {
+    pub map_name: String,
+    pub score_a: u32,
+    pub score_b: u32,
+    pub side_a: Option<String>, // "ATK" | "DEF" | "BLUE" | "RED"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MatchNode {
     pub id: String,
     pub code: String,
@@ -148,6 +157,8 @@ pub struct MatchNode {
     pub next_lose_slot: Option<String>,
     pub proof_image: Option<String>,
     pub updated_by: Option<String>,
+    #[serde(default)]
+    pub map_scores: Vec<MapScore>,
 }
 
 /* ==================== VALORANT MAP VETO ==================== */

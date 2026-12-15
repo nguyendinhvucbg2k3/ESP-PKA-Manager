@@ -1,16 +1,21 @@
 import React, { useEffect, useState } from "react";
 import { Radio, Trophy, Shuffle } from "lucide-react";
 import { AppState } from "../types";
-import { TreeBracketView } from "./TreeBracketView";
+import { getGameTheme } from "../theme";
+import { FormatCompetitionView } from "./FormatCompetitionView";
+import { TftLobbyView } from "./TftLobbyView";
 
 interface Props {
   state: AppState;
-  mode: "OBS_BRACKET" | "OBS_SCOREBOARD" | "OBS_NEXT" | "LED" | "LIVE_DRAW";
+  mode: "OBS_BRACKET" | "OBS_STANDINGS" | "OBS_SCOREBOARD" | "OBS_NEXT" | "LED" | "LIVE_DRAW";
 }
 
 export function BroadcastViews({ state, mode }: Props) {
   const [clock, setClock] = useState("");
   const [slide, setSlide] = useState(state.led.activeSlide);
+  const theme = getGameTheme(state.config.discipline);
+  const isVal = theme.id === "VALORANT";
+  const isTft = theme.id === "TFT";
 
   useEffect(() => {
     if (mode.startsWith("OBS_")) {
@@ -33,38 +38,148 @@ export function BroadcastViews({ state, mode }: Props) {
 
   const getTeam = (id?: string) => state.teams.find((t) => t.id === id);
 
-  // 1. OBS TRANSPARENT TREE BRACKET OVERLAY
+  // 1. OBS TRANSPARENT BRACKET / FORMAT OVERLAY (Adaptive by Game & Format)
   if (mode === "OBS_BRACKET") {
     return (
       <div className="min-h-screen p-6 bg-transparent">
-        <div className="inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-[#060D1A]/90 border border-veloce-cyan/50 mb-4">
+        <div className={`inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-[#060D1A]/92 border ${theme.accentBorder} mb-4`}>
           <img src="/pec-logo.png" alt="PEC" className="w-7 h-7" />
-          <span className="font-display font-bold text-lg text-amber-400">
-            {state.config.name} · NHÁNH ĐẤU BẢNG {state.led.activeBracketGroup}
+          <span className={`font-display font-bold text-lg ${theme.scoreText}`}>
+            {state.config.name} · {theme.shortName} · BẢNG {state.led.activeBracketGroup}
           </span>
         </div>
-        <TreeBracketView state={state} user={null} obsMode />
+        {isTft ? (
+          <TftLobbyView state={state} user={null} obsMode />
+        ) : (
+          <FormatCompetitionView state={state} user={null} obsMode />
+        )}
       </div>
     );
   }
 
-  // 2. OBS TRANSPARENT IN-GAME SCOREBOARD HUD
+  // 1B. OBS TRANSPARENT STANDINGS TABLE OVERLAY (RR / SWISS / TFT)
+  if (mode === "OBS_STANDINGS") {
+    return (
+      <div className="min-h-screen p-6 bg-transparent">
+        {isTft ? (
+          <TftLobbyView state={state} user={null} obsMode />
+        ) : (
+          <div className="max-w-4xl mx-auto">
+            <FormatCompetitionView state={state} user={null} obsMode standingsOnly />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 2. OBS TRANSPARENT IN-GAME SCOREBOARD HUD (Custom per Game!)
   if (mode === "OBS_SCOREBOARD") {
+    if (isTft) {
+      return (
+        <div className="min-h-screen p-4 flex items-start justify-center bg-transparent">
+          <div className="flex items-center gap-3 px-5 py-2.5 rounded-2xl bg-[#0D0A1F]/94 border-2 border-purple-400/60 shadow-glow-strong">
+            <img src="/pec-logo.png" alt="PEC" className="w-7 h-7" />
+            <span className="font-mono text-xs font-bold text-purple-300 uppercase">
+              TFT VÁN {state.tft.currentRound}
+            </span>
+            <div className="flex items-center gap-2">
+              {state.tft.players.slice(0, 4).map((p, idx) => (
+                <div
+                  key={p.id}
+                  className={`px-3 py-1 rounded-xl border text-xs font-mono ${
+                    p.checkmateEligible
+                      ? "bg-rose-500/25 border-rose-400 text-white font-bold"
+                      : "bg-white/5 border-white/10 text-veloce-frost"
+                  }`}
+                >
+                  <span className="text-amber-300 font-bold mr-1">#{idx + 1}</span>
+                  {p.riotId.split("#")[0]} <strong className="text-amber-300 ml-1">{p.totalPoints}đ</strong>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const m =
       state.matches.find((x) => x.id === state.led.activeObsMatchId) ||
       state.matches.find((x) => x.status === "LIVE") ||
       state.matches[0];
     const tA = getTeam(m?.teamAId);
     const tB = getTeam(m?.teamBId);
+    const winTarget = Math.ceil((m?.bestOf ?? 3) / 2);
 
+    // VALORANT VCT Tactical Scoreboard HUD (Series + Map Rounds)
+    if (isVal) {
+      return (
+        <div className="min-h-screen p-6 flex flex-col items-center gap-2 bg-transparent">
+          <div className="flex items-center rounded-xl overflow-hidden bg-[#0F1923]/95 border-2 border-[#FF4655]/75 shadow-glow-strong">
+            <div className="px-6 py-3 bg-gradient-to-r from-[#FF4655]/35 to-transparent min-w-[230px] text-right">
+              <div className="text-[10px] font-mono text-rose-300 tracking-widest">ATTACK · TEAM A</div>
+              <div className="font-display text-2xl font-bold text-white uppercase">
+                {tA ? tA.shortTag : "TEAM A"}
+              </div>
+              <div className="text-[11px] font-mono text-veloce-silver truncate">{tA?.name}</div>
+            </div>
+
+            <div className="px-6 py-2.5 bg-[#090F17] flex items-center gap-5 border-x border-[#FF4655]/45">
+              <span className="font-display text-4xl font-bold text-[#FF4655]">{m?.scoreA ?? 0}</span>
+              <div className="text-center">
+                <div className="text-[10px] font-mono text-white font-bold tracking-widest">
+                  BO{m?.bestOf ?? 3}
+                </div>
+                <div className="text-[10px] font-mono text-rose-300">{m?.code}</div>
+              </div>
+              <span className="font-display text-4xl font-bold text-cyan-300">{m?.scoreB ?? 0}</span>
+            </div>
+
+            <div className="px-6 py-3 bg-gradient-to-l from-cyan-500/25 to-transparent min-w-[230px] text-left">
+              <div className="text-[10px] font-mono text-cyan-300 tracking-widest">DEFENSE · TEAM B</div>
+              <div className="font-display text-2xl font-bold text-white uppercase">
+                {tB ? tB.shortTag : "TEAM B"}
+              </div>
+              <div className="text-[11px] font-mono text-veloce-silver truncate">{tB?.name}</div>
+            </div>
+          </div>
+
+          {m?.mapScores && m.mapScores.length > 0 && (
+            <div className="flex items-center gap-2">
+              {m.mapScores.map((ms, idx) => (
+                <div
+                  key={idx}
+                  className="px-3 py-1 rounded-lg bg-[#0F1923]/92 border border-[#FF4655]/45 text-xs font-mono text-white flex items-center gap-2"
+                >
+                  <span className="text-rose-300 font-bold uppercase">{ms.mapName}</span>
+                  <span className="font-bold text-amber-300">
+                    {ms.scoreA} – {ms.scoreB}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // LIÊN QUÂN MOBILE APL/ĐTDV Blue vs Red HUD with BO Pips
     return (
       <div className="min-h-screen p-6 flex items-start justify-center bg-transparent">
-        <div className="flex items-center rounded-2xl overflow-hidden bg-[#060D1A]/92 border-2 border-veloce-cyan/60 shadow-glow-strong">
-          <div className="px-6 py-3 bg-gradient-to-r from-veloce-blue/40 to-transparent min-w-[230px] text-right">
+        <div className="flex items-center rounded-2xl overflow-hidden bg-[#060D1A]/94 border-2 border-veloce-cyan/65 shadow-glow-strong">
+          <div className="px-6 py-3 bg-gradient-to-r from-sky-500/35 to-transparent min-w-[240px] text-right">
             <div className="font-display text-2xl font-bold text-white">
               {tA ? tA.shortTag : "TEAM A"}
             </div>
-            <div className="text-[11px] font-mono text-veloce-silver truncate">{tA?.name}</div>
+            <div className="flex items-center justify-end gap-1.5 mt-1">
+              {Array.from({ length: winTarget }).map((_, i) => (
+                <span
+                  key={i}
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    i < (m?.scoreA ?? 0) ? "bg-veloce-cyan shadow-glow" : "bg-white/15"
+                  }`}
+                />
+              ))}
+            </div>
           </div>
 
           <div className="px-5 py-2.5 bg-veloce-abyss flex items-center gap-4 border-x border-veloce-cyan/40">
@@ -78,11 +193,20 @@ export function BroadcastViews({ state, mode }: Props) {
             <span className="font-display text-4xl font-bold text-amber-400">{m?.scoreB ?? 0}</span>
           </div>
 
-          <div className="px-6 py-3 bg-gradient-to-l from-amber-500/25 to-transparent min-w-[230px] text-left">
+          <div className="px-6 py-3 bg-gradient-to-l from-rose-500/30 to-transparent min-w-[240px] text-left">
             <div className="font-display text-2xl font-bold text-white">
               {tB ? tB.shortTag : "TEAM B"}
             </div>
-            <div className="text-[11px] font-mono text-veloce-silver truncate">{tB?.name}</div>
+            <div className="flex items-center justify-start gap-1.5 mt-1">
+              {Array.from({ length: winTarget }).map((_, i) => (
+                <span
+                  key={i}
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    i < (m?.scoreB ?? 0) ? "bg-amber-400 shadow-glow" : "bg-white/15"
+                  }`}
+                />
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -168,17 +292,19 @@ export function BroadcastViews({ state, mode }: Props) {
     );
   }
 
-  // 5. STAGE LED 16:9 FULLSCREEN
+  // 5. STAGE LED 16:9 FULLSCREEN (Themed per Game & Adaptive by Format)
   return (
     <div className="h-screen flex flex-col justify-between bg-[#050B16] text-white p-6 select-none overflow-hidden">
-      <header className="shrink-0 flex items-center justify-between border-b border-veloce-cyan/30 pb-4">
+      <header className={`shrink-0 flex items-center justify-between border-b pb-4 ${theme.accentBorder}`}>
         <div className="flex items-center gap-4">
           <img src="/pec-logo.png" alt="PEC" className="w-12 h-12 rounded-2xl shadow-glow-strong" />
           <div>
-            <div className="text-xs font-mono tracking-[0.25em] text-veloce-cyan uppercase">
-              {state.config.clubName} · STAGE LED REALTIME
+            <div className={`text-xs font-mono tracking-[0.25em] uppercase ${theme.accentText}`}>
+              {state.config.clubName} · {theme.shortName} · STAGE LED REALTIME
             </div>
-            <h1 className="font-display text-4xl font-bold text-amber-400">{state.config.name}</h1>
+            <h1 className={`font-display text-4xl font-bold ${theme.scoreText}`}>
+              {state.config.name}
+            </h1>
           </div>
         </div>
         <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-mono text-sm font-bold">
@@ -207,9 +333,13 @@ export function BroadcastViews({ state, mode }: Props) {
               </div>
             ))}
           </div>
+        ) : isTft ? (
+          <div className="overflow-auto max-h-full">
+            <TftLobbyView state={state} user={null} obsMode />
+          </div>
         ) : (
           <div className="overflow-auto max-h-full">
-            <TreeBracketView state={state} user={null} obsMode />
+            <FormatCompetitionView state={state} user={null} obsMode />
           </div>
         )}
       </main>

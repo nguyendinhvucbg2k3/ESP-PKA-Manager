@@ -3,8 +3,8 @@ use crate::db::{
     get_turso_status, is_turso_configured, record_checkin_sqlite, save_state, turso_save_state,
 };
 use crate::importer::{
-    fetch_google_sheet_csv, parse_registration_csv, rebuild_brackets_from_teams,
-    run_smart_random_draw,
+    fetch_google_sheet_csv, generate_next_swiss_round, parse_registration_csv,
+    rebuild_matches_for_format, run_smart_random_draw,
 };
 use crate::models::*;
 use crate::network::{
@@ -699,7 +699,7 @@ async fn setup_tournament(
                 t.deposit_paid = cfg.deposit_per_team;
             }
         }
-        guard.matches = rebuild_brackets_from_teams(&guard.teams, cfg.group_count, cfg.default_bo);
+        guard.matches = rebuild_matches_for_format(&guard.teams, cfg.group_count, cfg.default_bo, &cfg.format);
         push_audit(
             &mut guard,
             "Admin/Producer",
@@ -816,7 +816,8 @@ async fn import_teams_handler(
                         .collect();
                     guard.tft.lobbies = chunks;
                 } else {
-                    guard.matches = rebuild_brackets_from_teams(&guard.teams, gc, bo);
+                    let fmt = guard.config.format.clone();
+                    guard.matches = rebuild_matches_for_format(&guard.teams, gc, bo, &fmt);
                 }
 
                 push_audit(
@@ -873,7 +874,8 @@ async fn smart_draw_handler(
             });
         }
         guard.seats = new_seats;
-        guard.matches = rebuild_brackets_from_teams(&guard.teams, gc, bo);
+        let fmt = guard.config.format.clone();
+        guard.matches = rebuild_matches_for_format(&guard.teams, gc, bo, &fmt);
         guard.live_draw = LiveDrawState {
             is_drawing: req.live_draw_effect.unwrap_or(false),
             last_drawn_team: last_t,
@@ -925,7 +927,8 @@ async fn manual_assign_group(
         }
         let gc = guard.config.group_count;
         let bo = guard.config.default_bo;
-        guard.matches = rebuild_brackets_from_teams(&guard.teams, gc, bo);
+        let fmt = guard.config.format.clone();
+        guard.matches = rebuild_matches_for_format(&guard.teams, gc, bo, &fmt);
     }
     shared.persist_and_broadcast();
     Json(json!({ "ok": true }))
@@ -1166,6 +1169,7 @@ struct MatchScoreReq {
     status: Option<String>,
     approve_now: Option<bool>,
     actor_name: Option<String>,
+    map_scores: Option<Vec<MapScore>>,
 }
 
 async fn update_match_score(
@@ -1183,6 +1187,9 @@ async fn update_match_score(
         let mut match_code = String::new();
 
         if let Some(m) = guard.matches.iter_mut().find(|x| x.id == id) {
+            if let Some(ms) = req.map_scores {
+                m.map_scores = ms;
+            }
             m.score_a = req.score_a;
             m.score_b = req.score_b;
             m.updated_by = Some(actor.clone());
@@ -2199,6 +2206,40 @@ async fn handle_ws(socket: WebSocket, shared: Arc<SharedServerState>) {
     send_task.abort();
 }
 
+async fn swiss_next_round_handler(State(shared): State<Arc<SharedServerState>>) -> Json<Value> {
+    let added = {
+        let mut guard = shared.app.write().unwrap();
+        let bo = guard.config.default_bo;
+        let new_matches = generate_next_swiss_round(&guard.teams, &guard.matches, bo);
+        let cnt = new_matches.len();
+        if cnt > 0 {
+            let next_r = new_matches[0].round;
+            guard.matches.extend(new_matches);
+            push_audit(
+                &mut guard,
+                "BTC",
+                RoleTier::Producer,
+                "SINH VÒNG SWISS TIẾP THEO",
+                &format!("Vòng {}", next_r),
+                &format!("Ghép {} cặp đấu cùng hiệu số không lặp đối thủ.", cnt),
+                None,
+            );
+        }
+        cnt
+    };
+    shared.persist_and_broadcast();
+    Json(json!({
+        "ok": added > 0,
+        "added": added,
+        "message": if added > 0 {
+            format!("Đã sinh {} cặp đấu cho vòng Swiss tiếp theo!", added)
+        } else {
+            "Tất cả đội đã phân định kết quả hoặc chưa đủ đội ghép cặp."
+                .to_string()
+        }
+    }))
+}
+
 pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/api/health", get(health_check))
@@ -2229,6 +2270,7 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         .route("/api/checkin/confirm", post(qr_checkin_confirm))
         .route("/api/seats/{id}", post(update_seat))
         .route("/api/matches/{id}/score", post(update_match_score))
+        .route("/api/bracket/swiss-next", post(swiss_next_round_handler))
         .route("/api/deposits/penalty", post(apply_penalty))
         .route("/api/deposits/toggle-paid", post(toggle_deposit_paid))
         .route("/api/deposits/refund", post(mark_refunded))
@@ -2255,6 +2297,7 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
                 .route_service("/led", ServeFile::new(index_file.clone()))
                 .route_service("/live-draw", ServeFile::new(index_file.clone()))
                 .route_service("/obs/bracket", ServeFile::new(index_file.clone()))
+                .route_service("/obs/standings", ServeFile::new(index_file.clone()))
                 .route_service("/obs/scoreboard", ServeFile::new(index_file.clone()))
                 .route_service("/obs/next", ServeFile::new(index_file.clone()))
                 .route_service("/obs/veto", ServeFile::new(index_file.clone()))

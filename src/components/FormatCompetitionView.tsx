@@ -1,0 +1,824 @@
+import React, { useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  Crosshair,
+  Play,
+  Plus,
+  Shuffle,
+  Swords,
+  Table2,
+  Trash2,
+  Trophy,
+  Tv,
+  X,
+} from "lucide-react";
+import { Account, AppState, MapScore, MatchNode, Team, canDo } from "../types";
+import { apiPost, getApiBase } from "../api";
+import { FORMAT_META, VALORANT_MAPS, getGameTheme } from "../theme";
+import { TreeBracketView } from "./TreeBracketView";
+import { useExternalLink } from "./ExternalLinkGuard";
+
+interface Props {
+  state: AppState;
+  user: Account | null;
+  obsMode?: boolean;
+  standingsOnly?: boolean;
+}
+
+interface StandingRow {
+  team: Team;
+  played: number;
+  wins: number;
+  losses: number;
+  mapsWon: number;
+  mapsLost: number;
+  roundsWon: number;
+  roundsLost: number;
+  points: number;
+}
+
+/** Computes game-specific standings (MOBA game diff vs VALORANT VCT round diff) */
+export function computeStandings(
+  teams: Team[],
+  matches: MatchNode[],
+  filterGroup?: string
+): StandingRow[] {
+  const relevantTeams = filterGroup
+    ? teams.filter((t) => t.group === filterGroup)
+    : teams;
+  const map = new Map<string, StandingRow>();
+  for (const t of relevantTeams) {
+    map.set(t.id, {
+      team: t,
+      played: 0,
+      wins: 0,
+      losses: 0,
+      mapsWon: 0,
+      mapsLost: 0,
+      roundsWon: 0,
+      roundsLost: 0,
+      points: 0,
+    });
+  }
+
+  for (const m of matches) {
+    if (m.status !== "COMPLETED" || !m.teamAId || !m.teamBId) continue;
+    const rowA = map.get(m.teamAId);
+    const rowB = map.get(m.teamBId);
+    if (!rowA || !rowB) continue;
+
+    rowA.played += 1;
+    rowB.played += 1;
+    rowA.mapsWon += m.scoreA;
+    rowA.mapsLost += m.scoreB;
+    rowB.mapsWon += m.scoreB;
+    rowB.mapsLost += m.scoreA;
+
+    if (m.mapScores && m.mapScores.length > 0) {
+      for (const ms of m.mapScores) {
+        rowA.roundsWon += ms.scoreA;
+        rowA.roundsLost += ms.scoreB;
+        rowB.roundsWon += ms.scoreB;
+        rowB.roundsLost += ms.scoreA;
+      }
+    }
+
+    if (m.winnerId === m.teamAId || m.scoreA > m.scoreB) {
+      rowA.wins += 1;
+      rowA.points += 3;
+      rowB.losses += 1;
+    } else if (m.winnerId === m.teamBId || m.scoreB > m.scoreA) {
+      rowB.wins += 1;
+      rowB.points += 3;
+      rowA.losses += 1;
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) => {
+    if (b.points !== a.points) return b.points - a.points;
+    if (b.wins !== a.wins) return b.wins - a.wins;
+    const rdDiffB = b.roundsWon - b.roundsLost;
+    const rdDiffA = a.roundsWon - a.roundsLost;
+    if (rdDiffB !== rdDiffA) return rdDiffB - rdDiffA;
+    const mapDiffB = b.mapsWon - b.mapsLost;
+    const mapDiffA = a.mapsWon - a.mapsLost;
+    if (mapDiffB !== mapDiffA) return mapDiffB - mapDiffA;
+    return a.team.seed - b.team.seed;
+  });
+}
+
+/* ==================== GAME-SPECIFIC MATCH SCORE MODAL ==================== */
+interface ScoreModalProps {
+  match: MatchNode;
+  state: AppState;
+  user: Account | null;
+  onClose: () => void;
+}
+
+export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps) {
+  const theme = getGameTheme(state.config.discipline);
+  const isVal = theme.id === "VALORANT";
+  const tA = state.teams.find((t) => t.id === match.teamAId);
+  const tB = state.teams.find((t) => t.id === match.teamBId);
+
+  // Pre-seed VALORANT maps from existing mapScores OR active Map Veto picked maps
+  const initialMaps = useMemo<MapScore[]>(() => {
+    if (match.mapScores && match.mapScores.length > 0) return match.mapScores;
+    if (!isVal) return [];
+    const vetoPicked = state.valorantVeto.maps
+      .filter((m) => m.status === "PICKED" || m.status === "DECIDER")
+      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+    if (vetoPicked.length > 0) {
+      return vetoPicked.slice(0, match.bestOf).map((m) => ({
+        mapName: m.name,
+        scoreA: 0,
+        scoreB: 0,
+        sideA: m.sidePick === "DEFENSE" ? "DEF" : "ATK",
+      }));
+    }
+    return Array.from({ length: Math.min(match.bestOf, 3) }, (_, i) => ({
+      mapName: VALORANT_MAPS[i % VALORANT_MAPS.length],
+      scoreA: 0,
+      scoreB: 0,
+      sideA: i % 2 === 0 ? "ATK" : "DEF",
+    }));
+  }, [match, isVal, state.valorantVeto.maps]);
+
+  const [scoreA, setScoreA] = useState<number>(match.scoreA);
+  const [scoreB, setScoreB] = useState<number>(match.scoreB);
+  const [mapScores, setMapScores] = useState<MapScore[]>(initialMaps);
+  const [saving, setSaving] = useState(false);
+
+  const recalcSeriesFromMaps = (nextMaps: MapScore[]) => {
+    setMapScores(nextMaps);
+    if (isVal) {
+      let wA = 0;
+      let wB = 0;
+      for (const ms of nextMaps) {
+        if (ms.scoreA > ms.scoreB && ms.scoreA >= 13) wA += 1;
+        else if (ms.scoreB > ms.scoreA && ms.scoreB >= 13) wB += 1;
+      }
+      setScoreA(wA);
+      setScoreB(wB);
+    }
+  };
+
+  const submitScore = async (status: "LIVE" | "COMPLETED", approveNow: boolean) => {
+    setSaving(true);
+    try {
+      await apiPost(`/api/matches/${match.id}/score`, {
+        scoreA,
+        scoreB,
+        status,
+        approveNow,
+        actorName: user?.name || "BTC",
+        mapScores: isVal ? mapScores : undefined,
+      });
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const winTarget = Math.ceil(match.bestOf / 2);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
+      <div
+        className={`bg-[#0A1324] border ${theme.accentBorder} shadow-2xl rounded-2xl max-w-xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className={`text-[11px] font-mono uppercase font-bold ${theme.accentText}`}>
+              {theme.shortName} · {match.code} · {match.roundLabel} · BO{match.bestOf}
+            </div>
+            <h3 className="font-display text-xl font-bold text-white mt-0.5">
+              {isVal
+                ? "Nhập tỉ số Round từng Map (VALORANT VCT)"
+                : "Nhập tỉ số Ván đấu (Liên Quân Mobile)"}
+            </h3>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-white/10 text-veloce-silver"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Series Scoreboard Header */}
+        <div className="grid grid-cols-11 gap-2 items-center p-4 rounded-2xl bg-veloce-abyss border border-white/10">
+          <div className="col-span-5 text-center space-y-1.5">
+            <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${theme.sideACls}`}>
+              {theme.sideALabel}
+            </span>
+            <div className="font-display text-base font-bold text-white truncate">
+              {tA ? `[${tA.shortTag}] ${tA.name}` : "Chờ đội A"}
+            </div>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                onClick={() => setScoreA(Math.max(0, scoreA - 1))}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold"
+              >
+                -
+              </button>
+              <span className={`font-display text-4xl font-bold w-10 ${theme.scoreText}`}>
+                {scoreA}
+              </span>
+              <button
+                onClick={() => setScoreA(scoreA + 1)}
+                className={`w-8 h-8 rounded-lg ${theme.accentBg} text-white font-bold`}
+              >
+                +
+              </button>
+            </div>
+            {/* Visual BO pips */}
+            <div className="flex items-center justify-center gap-1.5 pt-1">
+              {Array.from({ length: winTarget }).map((_, i) => (
+                <span
+                  key={i}
+                  className={`w-3 h-3 rounded-full border ${
+                    i < scoreA
+                      ? isVal
+                        ? "bg-[#FF4655] border-rose-300"
+                        : "bg-amber-400 border-amber-200"
+                      : "bg-white/5 border-white/20"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="col-span-1 text-center font-display text-xl font-bold text-veloce-muted">
+            VS
+          </div>
+
+          <div className="col-span-5 text-center space-y-1.5">
+            <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${theme.sideBCls}`}>
+              {theme.sideBLabel}
+            </span>
+            <div className="font-display text-base font-bold text-white truncate">
+              {tB ? `[${tB.shortTag}] ${tB.name}` : "Chờ đội B"}
+            </div>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                onClick={() => setScoreB(Math.max(0, scoreB - 1))}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold"
+              >
+                -
+              </button>
+              <span className={`font-display text-4xl font-bold w-10 ${theme.scoreText}`}>
+                {scoreB}
+              </span>
+              <button
+                onClick={() => setScoreB(scoreB + 1)}
+                className={`w-8 h-8 rounded-lg ${theme.accentBg} text-white font-bold`}
+              >
+                +
+              </button>
+            </div>
+            <div className="flex items-center justify-center gap-1.5 pt-1">
+              {Array.from({ length: winTarget }).map((_, i) => (
+                <span
+                  key={i}
+                  className={`w-3 h-3 rounded-full border ${
+                    i < scoreB
+                      ? isVal
+                        ? "bg-[#FF4655] border-rose-300"
+                        : "bg-amber-400 border-amber-200"
+                      : "bg-white/5 border-white/20"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* VALORANT Map-by-Map Round Score Editor */}
+        {isVal && (
+          <div className="space-y-2.5 p-4 rounded-2xl bg-[#111927] border border-[#FF4655]/30">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-mono font-bold text-rose-200 flex items-center gap-1.5">
+                <Crosshair className="w-3.5 h-3.5 text-[#FF4655]" />
+                CHI TIẾT ROUND TỪNG MAP (Tự động cộng Series khi ≥ 13 round)
+              </div>
+              {mapScores.length < 5 && (
+                <button
+                  onClick={() =>
+                    recalcSeriesFromMaps([
+                      ...mapScores,
+                      {
+                        mapName: VALORANT_MAPS[mapScores.length % VALORANT_MAPS.length],
+                        scoreA: 0,
+                        scoreB: 0,
+                        sideA: "ATK",
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FF4655]/20 hover:bg-[#FF4655]/35 text-[11px] text-rose-200 font-bold"
+                >
+                  <Plus className="w-3 h-3" /> Thêm Map
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {mapScores.map((ms, idx) => (
+                <div
+                  key={idx}
+                  className="grid grid-cols-12 gap-2 items-center bg-veloce-abyss/90 p-2 rounded-xl border border-white/10"
+                >
+                  <span className="col-span-2 text-[11px] font-mono text-veloce-muted pl-1">
+                    Map {idx + 1}
+                  </span>
+                  <select
+                    value={ms.mapName}
+                    onChange={(e) => {
+                      const next = [...mapScores];
+                      next[idx] = { ...ms, mapName: e.target.value };
+                      recalcSeriesFromMaps(next);
+                    }}
+                    className="col-span-4 bg-[#0A1324] border border-white/15 rounded-lg px-2 py-1 text-xs font-mono text-white"
+                  >
+                    {VALORANT_MAPS.map((mn) => (
+                      <option key={mn} value={mn}>
+                        {mn}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={ms.scoreA}
+                    onChange={(e) => {
+                      const next = [...mapScores];
+                      next[idx] = { ...ms, scoreA: Math.max(0, Number(e.target.value)) };
+                      recalcSeriesFromMaps(next);
+                    }}
+                    className="col-span-2 bg-[#0A1324] border border-white/15 rounded-lg px-2 py-1 text-center font-mono text-sm font-bold text-rose-200"
+                    title="Round Đội A"
+                  />
+                  <span className="col-span-1 text-center font-mono text-veloce-muted">-</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={ms.scoreB}
+                    onChange={(e) => {
+                      const next = [...mapScores];
+                      next[idx] = { ...ms, scoreB: Math.max(0, Number(e.target.value)) };
+                      recalcSeriesFromMaps(next);
+                    }}
+                    className="col-span-2 bg-[#0A1324] border border-white/15 rounded-lg px-2 py-1 text-center font-mono text-sm font-bold text-cyan-200"
+                    title="Round Đội B"
+                  />
+                  <button
+                    onClick={() => recalcSeriesFromMaps(mapScores.filter((_, i) => i !== idx))}
+                    className="col-span-1 p-1 text-veloce-muted hover:text-rose-400 flex justify-center"
+                    title="Xóa map"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Action Buttons */}
+        <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-white/10">
+          <button
+            disabled={saving}
+            onClick={() => submitScore("LIVE", false)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/50 text-amber-200 text-xs font-bold"
+          >
+            <Play className="w-3.5 h-3.5" /> Đang thi đấu (LIVE trên OBS)
+          </button>
+          <button
+            disabled={saving || scoreA === scoreB}
+            onClick={() => submitScore("COMPLETED", true)}
+            className={`inline-flex items-center gap-1.5 px-5 py-2 rounded-xl ${theme.accentBg} hover:opacity-90 text-white text-xs font-bold shadow-glow disabled:opacity-40`}
+          >
+            <CheckCircle2 className="w-4 h-4" /> Chốt tỉ số & Cập nhật Bảng/Nhánh
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ==================== UNIFIED GAME x FORMAT VIEW ==================== */
+export function FormatCompetitionView({
+  state,
+  user,
+  obsMode = false,
+  standingsOnly = false,
+}: Props) {
+  const { openExternal } = useExternalLink();
+  const format = (state.config.format || "DE").toUpperCase();
+  const theme = getGameTheme(state.config.discipline);
+  const isVal = theme.id === "VALORANT";
+  const canOperate = canDo(user, "OPS_CORE");
+
+  const [group, setGroup] = useState<string>(state.led.activeBracketGroup || "A");
+  const [editing, setEditing] = useState<MatchNode | null>(null);
+  const [swissMsg, setSwissMsg] = useState<string | null>(null);
+
+  // For SE / DE when NOT in standingsOnly mode, delegate to the game-themed SVG TreeBracketView
+  if (!standingsOnly && format !== "RR" && format !== "ROUND_ROBIN" && format !== "SWISS") {
+    return <TreeBracketView state={state} user={user} obsMode={obsMode} />;
+  }
+
+  const groups = Array.from({ length: Math.min(8, Math.max(1, state.config.groupCount)) }, (_, i) =>
+    String.fromCharCode(65 + i)
+  );
+  const activeGroup = obsMode ? state.led.activeBracketGroup || "A" : group;
+  const isSwiss = format === "SWISS";
+
+  const scopedMatches = useMemo(() => {
+    if (isSwiss) return state.matches.filter((m) => m.bracketSide === "SWISS");
+    return state.matches.filter((m) => m.group === activeGroup);
+  }, [state.matches, isSwiss, activeGroup]);
+
+  const standings = useMemo(
+    () => computeStandings(state.teams, scopedMatches, isSwiss ? undefined : activeGroup),
+    [state.teams, scopedMatches, isSwiss, activeGroup]
+  );
+
+  const rounds = useMemo(() => {
+    const map = new Map<number, MatchNode[]>();
+    for (const m of scopedMatches) {
+      const arr = map.get(m.round) || [];
+      arr.push(m);
+      map.set(m.round, arr);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+  }, [scopedMatches]);
+
+  const getTeam = (id?: string) => state.teams.find((t) => t.id === id);
+
+  // Swiss record buckets (3-0, 2-0, 2-1, 1-1, 1-2, 0-2, 0-3)
+  const swissBuckets = useMemo(() => {
+    if (!isSwiss) return [];
+    const grouped = new Map<string, StandingRow[]>();
+    for (const r of standings) {
+      const key = `${r.wins}-${r.losses}`;
+      const arr = grouped.get(key) || [];
+      arr.push(r);
+      grouped.set(key, arr);
+    }
+    return Array.from(grouped.entries()).sort((a, b) => {
+      const [wa, la] = a[0].split("-").map(Number);
+      const [wb, lb] = b[0].split("-").map(Number);
+      return wb - wa || la - lb;
+    });
+  }, [isSwiss, standings]);
+
+  const qualifyCut = isSwiss ? Math.ceil(standings.length / 2) : 2;
+  const fmtInfo = FORMAT_META[format] || FORMAT_META.DE;
+
+  return (
+    <div className="space-y-5">
+      {/* Header (hidden in OBS mode) */}
+      {!obsMode && (
+        <div
+          className={`rounded-2xl p-5 border ${theme.accentBorder} bg-gradient-to-r ${theme.headerGradient} flex flex-wrap items-center justify-between gap-4`}
+        >
+          <div>
+            <div className={`text-[11px] font-mono uppercase tracking-widest font-bold ${theme.accentText}`}>
+              {theme.fullName} · {fmtInfo.short}
+            </div>
+            <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2 mt-0.5">
+              {isSwiss ? (
+                <Shuffle className={`w-6 h-6 ${theme.accentText}`} />
+              ) : (
+                <Table2 className={`w-6 h-6 ${theme.accentText}`} />
+              )}
+              {isSwiss
+                ? "Bảng đấu Thụy Sĩ (Swiss System)"
+                : `Vòng bảng Tính điểm — Bảng ${activeGroup}`}
+            </h1>
+            <p className="text-xs text-veloce-silver mt-1">{theme.tagline}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!isSwiss && (
+              <div className="inline-flex rounded-xl bg-veloce-abyss/90 p-1 border border-white/10">
+                {groups.map((g) => (
+                  <button
+                    key={g}
+                    onClick={() => setGroup(g)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      activeGroup === g
+                        ? `${theme.accentBg} text-white shadow-glow`
+                        : "text-veloce-silver hover:text-white"
+                    }`}
+                  >
+                    Bảng {g}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {isSwiss && canOperate && (
+              <button
+                onClick={async () => {
+                  const res = await apiPost<{ ok: boolean; message: string }>(
+                    "/api/bracket/swiss-next"
+                  );
+                  setSwissMsg(res.message);
+                }}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl ${theme.accentBg} text-white text-xs font-bold shadow-glow`}
+              >
+                <Shuffle className="w-4 h-4" /> Sinh Vòng Swiss tiếp theo
+              </button>
+            )}
+
+            <button
+              onClick={() =>
+                openExternal(`${getApiBase()}/obs/standings`, "OBS Bảng Xếp Hạng Live")
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white"
+            >
+              <Tv className="w-4 h-4" /> Mở OBS Bảng Xếp Hạng
+            </button>
+          </div>
+        </div>
+      )}
+
+      {swissMsg && (
+        <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-xs text-emerald-200 font-semibold">
+          {swissMsg}
+        </div>
+      )}
+
+      {/* SWISS RECORD BUCKETS (Only for SWISS format) */}
+      {isSwiss && swissBuckets.length > 0 && (
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          {swissBuckets.map(([rec, rows]) => {
+            const [w, l] = rec.split("-").map(Number);
+            const isQual = w >= 3;
+            const isElim = l >= 3;
+            return (
+              <div
+                key={rec}
+                className={`rounded-2xl p-3.5 border space-y-2 ${
+                  isQual
+                    ? "bg-emerald-950/45 border-emerald-400/60"
+                    : isElim
+                    ? "bg-rose-950/45 border-rose-500/50"
+                    : `bg-[#0B172B]/90 ${theme.accentBorder}`
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-display text-lg font-bold text-white">{rec}</span>
+                  <span
+                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-bold ${
+                      isQual
+                        ? "bg-emerald-500 text-slate-950"
+                        : isElim
+                        ? "bg-rose-500 text-white"
+                        : "bg-white/10 text-veloce-silver"
+                    }`}
+                  >
+                    {isQual ? "ĐI TIẾP" : isElim ? "BỊ LOẠI" : `${rows.length} đội`}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {rows.map((r) => (
+                    <div
+                      key={r.team.id}
+                      className="px-2 py-1 rounded-lg bg-veloce-abyss/80 text-[11px] font-semibold text-white truncate"
+                    >
+                      [{r.team.shortTag}] {r.team.name}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* GAME-SPECIFIC STANDINGS TABLE */}
+      <div className={`rounded-2xl overflow-hidden border ${theme.accentBorder} bg-[#081224]/95`}>
+        <div className={`px-5 py-3.5 border-b border-white/10 bg-gradient-to-r ${theme.headerGradient} flex items-center justify-between`}>
+          <div className="flex items-center gap-2 font-display text-lg font-bold text-white">
+            <Trophy className={`w-5 h-5 ${theme.accentText}`} />
+            {isSwiss
+              ? `BẢNG TỔNG SẮP SWISS — ${theme.shortName}`
+              : `BẢNG XẾP HẠNG BẢNG ${activeGroup} — ${theme.shortName}`}
+          </div>
+          <span className="text-[11px] font-mono text-emerald-300">
+            Top {qualifyCut} vào vòng trong
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-veloce-abyss/90 font-mono uppercase text-veloce-muted border-b border-white/10">
+              <tr>
+                <th className="px-4 py-3 w-14 text-center">#</th>
+                <th className="px-4 py-3">Đội tuyển</th>
+                <th className="px-3 py-3 text-center">Trận</th>
+                <th className="px-3 py-3 text-center">Thắng - Bại</th>
+                <th className="px-3 py-3 text-center">
+                  {isVal ? "Map (W-L)" : "Ván (W-L)"}
+                </th>
+                <th className="px-3 py-3 text-center">
+                  {isVal ? "Hiệu số Round" : "Hiệu số Ván"}
+                </th>
+                <th className="px-4 py-3 text-right">Điểm</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {standings.map((r, idx) => {
+                const isTop = idx < qualifyCut;
+                const mapDiff = r.mapsWon - r.mapsLost;
+                const roundDiff = r.roundsWon - r.roundsLost;
+                const primaryDiff = isVal ? roundDiff : mapDiff;
+                return (
+                  <tr
+                    key={r.team.id}
+                    className={`transition ${
+                      isTop
+                        ? "bg-emerald-500/[0.06] hover:bg-emerald-500/[0.11]"
+                        : "hover:bg-white/[0.03]"
+                    }`}
+                  >
+                    <td className="px-4 py-3 text-center">
+                      <span
+                        className={`inline-flex w-7 h-7 rounded-lg font-display font-bold items-center justify-center ${
+                          idx === 0
+                            ? "bg-amber-400 text-slate-950"
+                            : isTop
+                            ? "bg-emerald-500/25 text-emerald-300 border border-emerald-400/40"
+                            : "bg-white/5 text-veloce-silver"
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-bold text-white flex items-center gap-2">
+                        <span>
+                          [{r.team.shortTag}] {r.team.name}
+                        </span>
+                        {isTop && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-mono">
+                            ĐI TIẾP
+                          </span>
+                        )}
+                      </div>
+                      {r.team.faculty?.trim() && (
+                        <div className="text-[11px] text-veloce-muted">{r.team.faculty}</div>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-center font-mono text-veloce-silver">
+                      {r.played}
+                    </td>
+                    <td className="px-3 py-3 text-center font-mono font-bold">
+                      <span className="text-emerald-300">{r.wins}</span>
+                      <span className="text-veloce-muted mx-1">-</span>
+                      <span className="text-rose-300">{r.losses}</span>
+                    </td>
+                    <td className="px-3 py-3 text-center font-mono text-veloce-silver">
+                      {r.mapsWon} - {r.mapsLost}
+                    </td>
+                    <td className="px-3 py-3 text-center font-mono font-bold">
+                      <span
+                        className={
+                          primaryDiff > 0
+                            ? "text-emerald-300"
+                            : primaryDiff < 0
+                            ? "text-rose-300"
+                            : "text-veloce-muted"
+                        }
+                      >
+                        {primaryDiff > 0 ? `+${primaryDiff}` : primaryDiff}
+                      </span>
+                    </td>
+                    <td className={`px-4 py-3 text-right font-display text-lg font-bold ${theme.scoreText}`}>
+                      {r.points}đ
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* ROUND-BY-ROUND MATCH CARDS (hidden in standingsOnly OBS mode) */}
+      {!standingsOnly && (
+        <div className="space-y-4">
+          {rounds.map(([roundNum, rMatches]) => (
+            <div key={roundNum} className="space-y-2.5">
+              <div className="flex items-center gap-2">
+                <Swords className={`w-4 h-4 ${theme.accentText}`} />
+                <h2 className="font-display text-base font-bold text-white uppercase">
+                  Vòng {roundNum} ({rMatches.length} trận)
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {rMatches.map((m) => {
+                  const tA = getTeam(m.teamAId);
+                  const tB = getTeam(m.teamBId);
+                  const isLive = m.status === "LIVE";
+                  const isDone = m.status === "COMPLETED";
+                  return (
+                    <div
+                      key={m.id}
+                      onClick={() => !obsMode && canOperate && setEditing(m)}
+                      className={`rounded-2xl p-3.5 border transition space-y-2 ${
+                        !obsMode && canOperate ? "cursor-pointer" : ""
+                      } ${
+                        isLive
+                          ? "bg-emerald-950/35 border-emerald-400 shadow-glow"
+                          : isDone
+                          ? `bg-[#0B172B]/95 ${theme.accentBorder}`
+                          : `bg-[#0B172B]/85 border-white/10 hover:${theme.accentBorder}`
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-mono">
+                        <span className={`font-bold ${theme.accentText}`}>
+                          {m.code} · {m.scheduledTime}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-bold ${
+                            isLive
+                              ? "bg-emerald-500 text-slate-950"
+                              : isDone
+                              ? "bg-white/15 text-white"
+                              : "bg-white/5 text-veloce-silver"
+                          }`}
+                        >
+                          {isLive ? "LIVE" : isDone ? "DONE" : `BO${m.bestOf}`}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div
+                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs ${
+                            m.winnerId === m.teamAId
+                              ? "bg-emerald-500/20 text-emerald-200 font-bold"
+                              : "bg-veloce-abyss/80 text-white"
+                          }`}
+                        >
+                          <span className="truncate">
+                            {tA ? `[${tA.shortTag}] ${tA.name}` : "Chờ đội..."}
+                          </span>
+                          <span className={`font-mono font-bold text-sm ml-2 ${theme.scoreText}`}>
+                            {m.scoreA}
+                          </span>
+                        </div>
+                        <div
+                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs ${
+                            m.winnerId === m.teamBId
+                              ? "bg-emerald-500/20 text-emerald-200 font-bold"
+                              : "bg-veloce-abyss/80 text-white"
+                          }`}
+                        >
+                          <span className="truncate">
+                            {tB ? `[${tB.shortTag}] ${tB.name}` : "Chờ đội..."}
+                          </span>
+                          <span className={`font-mono font-bold text-sm ml-2 ${theme.scoreText}`}>
+                            {m.scoreB}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* VALORANT Map Round Score Pills */}
+                      {isVal && m.mapScores && m.mapScores.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {m.mapScores.map((ms, idx) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-0.5 rounded bg-[#FF4655]/15 border border-[#FF4655]/35 text-[10px] font-mono text-rose-200"
+                            >
+                              {ms.mapName} {ms.scoreA}-{ms.scoreB}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {editing && (
+        <GameScoreModal
+          match={editing}
+          state={state}
+          user={user}
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </div>
+  );
+}

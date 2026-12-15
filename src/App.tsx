@@ -36,7 +36,7 @@ import {
   setConnectionMode,
 } from "./api";
 import { SetupAndDrawView } from "./components/SetupAndDrawView";
-import { TreeBracketView } from "./components/TreeBracketView";
+import { FormatCompetitionView } from "./components/FormatCompetitionView";
 import { SeatingMapView, TeamsAndQrAuditView } from "./components/SeatingAndQrView";
 import {
   AdminRbacView,
@@ -361,6 +361,7 @@ export function App() {
   }
 
   if (path === "/obs/bracket") return <BroadcastViews state={state} mode="OBS_BRACKET" />;
+  if (path === "/obs/standings") return <BroadcastViews state={state} mode="OBS_STANDINGS" />;
   if (path === "/obs/scoreboard") return <BroadcastViews state={state} mode="OBS_SCOREBOARD" />;
   if (path === "/obs/next") return <BroadcastViews state={state} mode="OBS_NEXT" />;
   if (path === "/obs/veto") return <ValorantVetoView state={state} user={null} obsMode />;
@@ -505,7 +506,18 @@ export function App() {
           {discipline === "TFT" ? (
             navBtn("tft-lobby", "TFT Lobby 8 người & Checkmate", <Crown className="w-4 h-4 text-amber-400" />, `Ván ${state.tft.currentRound}`)
           ) : (
-            navBtn("bracket", "Nhánh đấu Sơ đồ Cây (SVG)", <GitBranch className="w-4 h-4 text-veloce-cyan" />, `${doneMatches}/${state.matches.length}`)
+            navBtn(
+              "bracket",
+              state.config.format === "RR" || state.config.format === "ROUND_ROBIN"
+                ? "Vòng bảng Tính điểm (RR)"
+                : state.config.format === "SWISS"
+                ? "Bảng đấu Thụy Sĩ (Swiss)"
+                : state.config.format === "SE"
+                ? "Loại trực tiếp (SE)"
+                : "Nhánh đấu Sơ đồ Cây (DE)",
+              <GitBranch className="w-4 h-4 text-veloce-cyan" />,
+              `${doneMatches}/${state.matches.length}`
+            )
           )}
 
           {discipline === "VALORANT" &&
@@ -664,16 +676,14 @@ export function App() {
 
                 {discipline === "TFT" ? (
                   <TftLobbyView state={state} user={currentUser} />
-                ) : discipline === "VALORANT" ? (
-                  <ValorantVetoView state={state} user={currentUser} />
                 ) : (
-                  <TreeBracketView state={state} user={currentUser} />
+                  <FormatCompetitionView state={state} user={currentUser} />
                 )}
               </div>
             )}
 
             {activeTab === "setup-draw" && <SetupAndDrawView state={state} user={currentUser} />}
-            {activeTab === "bracket" && <TreeBracketView state={state} user={currentUser} />}
+            {activeTab === "bracket" && <FormatCompetitionView state={state} user={currentUser} />}
             {activeTab === "valorant-veto" && <ValorantVetoView state={state} user={currentUser} />}
             {activeTab === "tft-lobby" && <TftLobbyView state={state} user={currentUser} />}
             {activeTab === "seating" && <SeatingMapView state={state} user={currentUser} />}

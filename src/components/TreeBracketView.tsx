@@ -1,7 +1,9 @@
 import React, { useState } from "react";
-import { GitBranch, ZoomIn, ZoomOut, CheckCircle2, Play, X, Tv } from "lucide-react";
+import { GitBranch, ZoomIn, ZoomOut, Tv } from "lucide-react";
 import { Account, AppState, MatchNode, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
+import { FORMAT_META, getGameTheme } from "../theme";
+import { GameScoreModal } from "./FormatCompetitionView";
 import { useExternalLink } from "./ExternalLinkGuard";
 
 interface Props {
@@ -16,11 +18,13 @@ const COL_GAP = 72;
 
 export function TreeBracketView({ state, user, obsMode = false }: Props) {
   const { openExternal } = useExternalLink();
+  const theme = getGameTheme(state.config.discipline);
+  const isVal = theme.id === "VALORANT";
+  const format = (state.config.format || "DE").toUpperCase();
+  const isSingleElim = format === "SE";
   const [group, setGroup] = useState<string>(state.led.activeBracketGroup || "A");
   const [zoom, setZoom] = useState<number>(obsMode ? 1 : 0.95);
   const [editing, setEditing] = useState<MatchNode | null>(null);
-  const [scoreA, setScoreA] = useState(0);
-  const [scoreB, setScoreB] = useState(0);
 
   const canOperate = canDo(user, "OPS_CORE");
   const getTeam = (id?: string) => state.teams.find((t) => t.id === id);
@@ -50,16 +54,21 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
   const openModal = (m: MatchNode) => {
     if (obsMode || !canOperate) return;
     setEditing(m);
-    setScoreA(m.scoreA);
-    setScoreB(m.scoreB);
   };
 
-  const renderNode = (m: MatchNode | undefined, x: number, y: number, accent = "cyan") => {
+  const renderNode = (m: MatchNode | undefined, x: number, y: number, accent = "primary") => {
     if (!m) return null;
     const tA = getTeam(m.teamAId);
     const tB = getTeam(m.teamBId);
     const isLive = m.status === "LIVE";
     const isDone = m.status === "COMPLETED";
+    const mapSummary =
+      isVal && m.mapScores && m.mapScores.length > 0
+        ? m.mapScores
+            .filter((ms) => ms.scoreA > 0 || ms.scoreB > 0)
+            .map((ms) => `${ms.scoreA}-${ms.scoreB}`)
+            .join(" | ")
+        : "";
 
     return (
       <div
@@ -67,20 +76,32 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
         onClick={() => openModal(m)}
         style={{ left: x, top: y, width: CARD_W, height: CARD_H }}
         className={`absolute rounded-xl p-2.5 flex flex-col justify-between transition border ${
-          !obsMode && canOperate ? "cursor-pointer hover:border-veloce-cyan" : ""
+          !obsMode && canOperate ? `cursor-pointer ${theme.cardBorder}` : ""
         } ${
           isLive
-            ? "bg-[#0D2754]/95 border-emerald-400 shadow-glow"
+            ? isVal
+              ? "bg-[#2A0E16]/95 border-[#FF4655] shadow-glow"
+              : "bg-[#0D2754]/95 border-emerald-400 shadow-glow"
             : isDone
-            ? "bg-[#0B1D3A]/95 border-veloce-cyan/50"
+            ? isVal
+              ? "bg-[#16131E]/95 border-[#FF4655]/55"
+              : "bg-[#0B1D3A]/95 border-veloce-cyan/50"
             : accent === "purple"
             ? "bg-[#121633]/90 border-purple-400/35"
+            : isVal
+            ? "bg-[#111622]/92 border-white/15"
             : "bg-[#0B1D3A]/90 border-white/15"
         }`}
       >
         <div className="flex items-center justify-between text-[10px] font-mono">
-          <span className={accent === "purple" ? "text-purple-300 font-bold" : "text-veloce-cyan font-bold"}>
-            {m.code} · {m.seatCode ?? "TBD"}
+          <span
+            className={
+              accent === "purple"
+                ? "text-purple-300 font-bold"
+                : `${theme.accentText} font-bold`
+            }
+          >
+            {m.code} {mapSummary ? `· ${mapSummary}` : `· ${m.seatCode ?? "TBD"}`}
           </span>
           <span
             className={`px-1.5 py-0.5 rounded ${
@@ -99,22 +120,26 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
           <div
             className={`flex items-center justify-between px-2 py-0.5 rounded text-xs ${
               m.winnerId && m.winnerId === m.teamAId
-                ? "bg-emerald-500/20 text-emerald-200 font-bold"
+                ? isVal
+                  ? "bg-[#FF4655]/25 text-rose-100 font-bold"
+                  : "bg-emerald-500/20 text-emerald-200 font-bold"
                 : "bg-veloce-abyss/70 text-white"
             }`}
           >
             <span className="truncate">{tA ? `[${tA.shortTag}] ${tA.name}` : "Chờ đội..."}</span>
-            <span className="font-mono font-bold text-veloce-cyan ml-2">{m.scoreA}</span>
+            <span className={`font-mono font-bold ml-2 ${theme.scoreText}`}>{m.scoreA}</span>
           </div>
           <div
             className={`flex items-center justify-between px-2 py-0.5 rounded text-xs ${
               m.winnerId && m.winnerId === m.teamBId
-                ? "bg-emerald-500/20 text-emerald-200 font-bold"
+                ? isVal
+                  ? "bg-[#FF4655]/25 text-rose-100 font-bold"
+                  : "bg-emerald-500/20 text-emerald-200 font-bold"
                 : "bg-veloce-abyss/70 text-white"
             }`}
           >
             <span className="truncate">{tB ? `[${tB.shortTag}] ${tB.name}` : "Chờ đội..."}</span>
-            <span className="font-mono font-bold text-veloce-cyan ml-2">{m.scoreB}</span>
+            <span className={`font-mono font-bold ml-2 ${theme.scoreText}`}>{m.scoreB}</span>
           </div>
         </div>
       </div>
@@ -133,14 +158,21 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
   return (
     <div className={obsMode ? "p-4" : "space-y-5"}>
       {!obsMode && (
-        <div className="hud-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className={`rounded-2xl p-5 border ${theme.accentBorder} bg-gradient-to-r ${theme.headerGradient} flex flex-col lg:flex-row lg:items-center justify-between gap-4`}>
           <div>
-            <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2">
-              <GitBranch className="w-6 h-6 text-veloce-cyan" />
-              Sơ đồ Cây Nhánh đấu (SVG Tree) — Bảng {activeGroup}
+            <div className={`text-[11px] font-mono uppercase tracking-widest font-bold ${theme.accentText}`}>
+              {theme.fullName} · {(FORMAT_META[format] || FORMAT_META.DE).short}
+            </div>
+            <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2 mt-0.5">
+              <GitBranch className={`w-6 h-6 ${theme.accentText}`} />
+              {isSingleElim
+                ? `Sơ đồ Loại trực tiếp (SE) — Bảng ${activeGroup}`
+                : `Sơ đồ Nhánh Thắng / Nhánh Thua (DE) — Bảng ${activeGroup}`}
             </h1>
-            <p className="text-xs text-veloce-muted mt-1">
-              Click trực tiếp vào từng trận trên cây để nhập tỉ số, duyệt & tự động nối dây đẩy đội thắng (Nhánh Thắng) và đội thua (Nhánh Thua).
+            <p className="text-xs text-veloce-silver mt-1">
+              {isVal
+                ? "Click vào trận để nhập tỉ số Round từng Map (vd: Ascent 13–9) & tự động đẩy nhánh VCT."
+                : "Click vào trận để nhập tỉ số ván BO1/BO3/BO5 & tự động nối dây đẩy đội lên vòng sau."}
             </p>
           </div>
 
@@ -199,9 +231,11 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
       )}
 
       {/* UPPER BRACKET SVG TREE */}
-      <div className={`${obsMode ? "" : "hud-card rounded-2xl p-5"} overflow-x-auto`}>
-        <div className="font-display text-sm font-bold tracking-widest uppercase text-veloce-cyan mb-2">
-          NHÁNH THẮNG (UPPER BRACKET) — BẢNG {activeGroup}
+      <div className={`${obsMode ? "" : `rounded-2xl p-5 border ${theme.accentBorder} bg-[#081224]/92`} overflow-x-auto`}>
+        <div className={`font-display text-sm font-bold tracking-widest uppercase ${theme.accentText} mb-2`}>
+          {isSingleElim
+            ? `NHÁNH LOẠI TRỰC TIẾP (${theme.shortName}) — BẢNG ${activeGroup}`
+            : `NHÁNH THẮNG (UPPER BRACKET · ${theme.shortName}) — BẢNG ${activeGroup}`}
         </div>
         <div
           style={{
@@ -226,8 +260,8 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
                   key={`u12-a-${i}`}
                   d={connectorPath(colX(0) + CARD_W, u1Y[i] + CARD_H / 2, colX(1), u2Y[0] + CARD_H / 2)}
                   fill="none"
-                  stroke="#1E96FC"
-                  strokeOpacity="0.65"
+                  stroke={theme.svgStroke}
+                  strokeOpacity="0.7"
                   strokeWidth="2.5"
                 />
               ))}
@@ -236,8 +270,8 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
                   key={`u12-b-${i}`}
                   d={connectorPath(colX(0) + CARD_W, u1Y[i] + CARD_H / 2, colX(1), u2Y[1] + CARD_H / 2)}
                   fill="none"
-                  stroke="#1E96FC"
-                  strokeOpacity="0.65"
+                  stroke={theme.svgStroke}
+                  strokeOpacity="0.7"
                   strokeWidth="2.5"
                 />
               ))}
@@ -247,22 +281,22 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
                   key={`u23-${i}`}
                   d={connectorPath(colX(1) + CARD_W, u2Y[i] + CARD_H / 2, colX(2), u3Y[0] + CARD_H / 2)}
                   fill="none"
-                  stroke="#F59E0B"
-                  strokeOpacity="0.8"
+                  stroke={theme.svgStrokeAlt}
+                  strokeOpacity="0.85"
                   strokeWidth="2.5"
                 />
               ))}
             </svg>
 
-            {u1.map((m, i) => renderNode(m, colX(0), u1Y[i] ?? 24 + i * 110, "cyan"))}
-            {u2.map((m, i) => renderNode(m, colX(1), u2Y[i] ?? 79 + i * 220, "cyan"))}
-            {u3.map((m) => renderNode(m, colX(2), u3Y[0], "cyan"))}
+            {u1.map((m, i) => renderNode(m, colX(0), u1Y[i] ?? 24 + i * 110, "primary"))}
+            {u2.map((m, i) => renderNode(m, colX(1), u2Y[i] ?? 79 + i * 220, "primary"))}
+            {u3.map((m) => renderNode(m, colX(2), u3Y[0], "primary"))}
           </div>
         </div>
       </div>
 
-      {/* LOWER BRACKET SVG TREE */}
-      {!obsMode && (
+      {/* LOWER BRACKET SVG TREE (Only in DE when Lower matches exist) */}
+      {!obsMode && !isSingleElim && (l1.length > 0 || l2.length > 0 || l3.length > 0) && (
         <div className="hud-card rounded-2xl p-5 overflow-x-auto">
           <div className="font-display text-sm font-bold tracking-widest uppercase text-purple-300 mb-2">
             NHÁNH THUA (LOWER BRACKET) — BẢNG {activeGroup}
@@ -308,83 +342,14 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
         </div>
       )}
 
-      {/* Match Score Editor Modal */}
+      {/* Game-Specific Match Score Editor Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="hud-card-active rounded-2xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-xs font-mono text-veloce-cyan">{editing.code}</div>
-                <h3 className="font-display text-xl font-bold text-white">{editing.roundLabel}</h3>
-              </div>
-              <button
-                onClick={() => setEditing(null)}
-                className="p-1.5 rounded-lg hover:bg-white/10 text-veloce-silver"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div className="flex items-center justify-between p-3 rounded-xl bg-veloce-abyss border border-white/10">
-                <span className="text-sm font-semibold text-white truncate">
-                  {getTeam(editing.teamAId)
-                    ? `[${getTeam(editing.teamAId)!.shortTag}] ${getTeam(editing.teamAId)!.name}`
-                    : "Chờ đội A"}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button onClick={() => setScoreA((v) => Math.max(0, v - 1))} className="w-8 h-8 rounded-lg bg-white/10 font-mono font-bold">-</button>
-                  <span className="w-7 text-center font-mono text-xl font-bold text-veloce-cyan">{scoreA}</span>
-                  <button onClick={() => setScoreA((v) => v + 1)} className="w-8 h-8 rounded-lg bg-veloce-blue font-mono font-bold">+</button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between p-3 rounded-xl bg-veloce-abyss border border-white/10">
-                <span className="text-sm font-semibold text-white truncate">
-                  {getTeam(editing.teamBId)
-                    ? `[${getTeam(editing.teamBId)!.shortTag}] ${getTeam(editing.teamBId)!.name}`
-                    : "Chờ đội B"}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button onClick={() => setScoreB((v) => Math.max(0, v - 1))} className="w-8 h-8 rounded-lg bg-white/10 font-mono font-bold">-</button>
-                  <span className="w-7 text-center font-mono text-xl font-bold text-veloce-cyan">{scoreB}</span>
-                  <button onClick={() => setScoreB((v) => v + 1)} className="w-8 h-8 rounded-lg bg-veloce-blue font-mono font-bold">+</button>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap justify-end gap-2 pt-2">
-              <button
-                onClick={async () => {
-                  await apiPost(`/api/matches/${editing.id}/score`, {
-                    scoreA,
-                    scoreB,
-                    status: "LIVE",
-                    actorName: user?.name,
-                  });
-                  setEditing(null);
-                }}
-                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-veloce-blue/30 text-veloce-cyan border border-veloce-cyan/40 text-xs font-bold"
-              >
-                <Play className="w-3.5 h-3.5" /> Đặt LIVE
-              </button>
-              <button
-                onClick={async () => {
-                  await apiPost(`/api/matches/${editing.id}/score`, {
-                    scoreA,
-                    scoreB,
-                    approveNow: true,
-                    actorName: user?.name,
-                  });
-                  setEditing(null);
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
-              >
-                <CheckCircle2 className="w-4 h-4" /> Chốt tỉ số & Đẩy nhánh cây
-              </button>
-            </div>
-          </div>
-        </div>
+        <GameScoreModal
+          match={editing}
+          state={state}
+          user={user}
+          onClose={() => setEditing(null)}
+        />
       )}
     </div>
   );

@@ -122,11 +122,18 @@ export interface Seat {
   note?: string;
 }
 
+export interface MapScore {
+  mapName: string;
+  scoreA: number;
+  scoreB: number;
+  sideA?: "ATK" | "DEF" | "BLUE" | "RED" | string;
+}
+
 export interface MatchNode {
   id: string;
   code: string;
   group: string;
-  bracketSide: "UPPER" | "LOWER" | "GRAND_FINAL";
+  bracketSide: "UPPER" | "LOWER" | "GRAND_FINAL" | "ROUND_ROBIN" | "SWISS";
   round: number;
   slotIndex: number;
   roundLabel: string;
@@ -145,6 +152,7 @@ export interface MatchNode {
   nextLoseSlot?: "A" | "B";
   proofImage?: string;
   updatedBy?: string;
+  mapScores?: MapScore[];
 }
 
 export interface CheckInLog {

@@ -590,9 +590,8 @@ export function SetupAndDrawView({ state, user }: Props) {
               >
                 <option value="DE">Double Elimination (Nhánh Thắng / Thua)</option>
                 <option value="SE">Single Elimination (Loại trực tiếp)</option>
-                <option value="GROUPS_PLAYOFFS">Vòng bảng + Playoffs</option>
-                <option value="SWISS">Hệ Thụy Sĩ (Swiss)</option>
-                <option value="ROUND_ROBIN">Vòng tròn tính điểm</option>
+                <option value="RR">Vòng bảng tính điểm (Round Robin)</option>
+                <option value="SWISS">Hệ Thụy Sĩ (Swiss System)</option>
               </select>
             </div>
 

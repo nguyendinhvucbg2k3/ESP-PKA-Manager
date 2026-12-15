@@ -277,10 +277,16 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
         })}
       </div>
 
-      {/* Overall TFT Standings Table */}
-      <div className="hud-card rounded-2xl overflow-hidden">
-        <div className="p-4 border-b border-white/10 font-display text-lg font-bold text-white">
-          Bảng Xếp Hạng Tổng TFT ({tft.players.length} Tuyển thủ)
+      {/* Overall TFT Standings Table (Riot Tie-breakers + Cut Line Top 8 + Checkmate Bar) */}
+      <div className="rounded-2xl overflow-hidden border border-purple-400/40 bg-[#0A1024]/95">
+        <div className="p-4 border-b border-white/10 bg-gradient-to-r from-purple-600/25 via-[#14102B] to-[#081022] flex flex-wrap items-center justify-between gap-2">
+          <div className="font-display text-lg font-bold text-white flex items-center gap-2">
+            <Crown className="w-5 h-5 text-amber-400" />
+            Bảng Xếp Hạng Tổng TFT ({tft.players.length} Tuyển thủ)
+          </div>
+          <div className="text-[11px] font-mono text-purple-200">
+            Cut Line: <strong className="text-emerald-300">Top 8 vào Chung kết</strong> · Tie-breaker: Điểm → Top 1 → Top 4
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -288,44 +294,114 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
               <tr>
                 <th className="px-4 py-3">Hạng</th>
                 <th className="px-4 py-3">Riot ID & Tuyển thủ</th>
-                <th className="px-4 py-3">Lịch sử Hạng</th>
+                <th className="px-4 py-3">Lịch sử từng ván</th>
                 <th className="px-4 py-3">Top 1 / Top 4</th>
+                {tft.checkmateEnabled && <th className="px-4 py-3">Tiến độ Checkmate</th>}
                 <th className="px-4 py-3 text-right">Tổng điểm</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
-              {tft.players.map((p, idx) => (
-                <tr key={p.id} className={p.isChampion ? "bg-amber-400/15" : ""}>
-                  <td className="px-4 py-2.5 font-mono font-bold text-purple-300">#{idx + 1}</td>
-                  <td className="px-4 py-2.5">
-                    <div className="font-bold text-white flex items-center gap-2">
-                      {p.riotId}
-                      {p.isChampion && (
-                        <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-mono font-bold">
-                          🏆 VÔ ĐỊCH CHECKMATE
-                        </span>
-                      )}
-                      {!p.isChampion && p.checkmateEligible && (
-                        <span className="px-2 py-0.5 rounded bg-rose-500 text-white text-[10px] font-mono font-bold">
-                          🔥 CHECKMATE
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-veloce-muted">
-                      {p.name}{p.faculty?.trim() ? ` · ${p.faculty}` : ""}
-                    </div>
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-veloce-silver">
-                    {p.placements.length > 0 ? p.placements.map((x) => `#${x}`).join(" · ") : "—"}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-emerald-300">
-                    {p.top1Count} / {p.top4Count}
-                  </td>
-                  <td className="px-4 py-2.5 text-right font-mono text-base font-bold text-amber-300">
-                    {p.totalPoints}đ
-                  </td>
-                </tr>
-              ))}
+              {tft.players.map((p, idx) => {
+                const isCutLine = idx === 7 && tft.players.length > 8;
+                const isTop8 = idx < 8;
+                const pct = Math.min(100, Math.round((p.totalPoints / Math.max(1, tft.checkmateThreshold)) * 100));
+                return (
+                  <tr
+                    key={p.id}
+                    className={`${
+                      p.isChampion
+                        ? "bg-amber-400/20"
+                        : p.checkmateEligible
+                        ? "bg-rose-500/10"
+                        : isTop8
+                        ? "bg-purple-500/[0.05]"
+                        : "opacity-75"
+                    } ${isCutLine ? "border-b-2 border-b-emerald-400/70" : ""}`}
+                  >
+                    <td className="px-4 py-2.5">
+                      <span
+                        className={`inline-flex w-7 h-7 rounded-lg font-display font-bold items-center justify-center ${
+                          idx === 0
+                            ? "bg-amber-400 text-slate-950"
+                            : isTop8
+                            ? "bg-purple-500/30 text-purple-200"
+                            : "bg-white/5 text-veloce-muted"
+                        }`}
+                      >
+                        #{idx + 1}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <div className="font-bold text-white flex items-center gap-2">
+                        {p.riotId}
+                        {p.isChampion && (
+                          <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-mono font-bold">
+                            VÔ ĐỊCH CHECKMATE
+                          </span>
+                        )}
+                        {!p.isChampion && p.checkmateEligible && (
+                          <span className="px-2 py-0.5 rounded bg-rose-500 text-white text-[10px] font-mono font-bold animate-pulse">
+                            CHECKMATE
+                          </span>
+                        )}
+                        {isTop8 && !p.isChampion && !p.checkmateEligible && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-mono">
+                            TOP 8
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-veloce-muted">
+                        {p.name}{p.faculty?.trim() ? ` · ${p.faculty}` : ""}
+                      </div>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <div className="flex flex-wrap gap-1 font-mono">
+                        {p.placements.length > 0 ? (
+                          p.placements.map((x, rIdx) => (
+                            <span
+                              key={rIdx}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                x === 1
+                                  ? "bg-amber-400 text-slate-950"
+                                  : x <= 4
+                                  ? "bg-emerald-500/25 text-emerald-300"
+                                  : "bg-white/10 text-veloce-silver"
+                              }`}
+                            >
+                              V{rIdx + 1}: #{x}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-veloce-muted">—</span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-emerald-300 font-bold">
+                      {p.top1Count} / {p.top4Count}
+                    </td>
+                    {tft.checkmateEnabled && (
+                      <td className="px-4 py-2.5 w-36">
+                        <div className="w-full h-2 rounded-full bg-veloce-abyss border border-white/10 overflow-hidden">
+                          <div
+                            className={`h-full transition-all ${
+                              p.checkmateEligible
+                                ? "bg-gradient-to-r from-rose-500 to-amber-400"
+                                : "bg-gradient-to-r from-purple-500 to-veloce-cyan"
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="text-[10px] font-mono text-veloce-muted mt-0.5">
+                          {p.totalPoints}/{tft.checkmateThreshold}đ
+                        </div>
+                      </td>
+                    )}
+                    <td className="px-4 py-2.5 text-right font-display text-lg font-bold text-amber-300">
+                      {p.totalPoints}đ
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
