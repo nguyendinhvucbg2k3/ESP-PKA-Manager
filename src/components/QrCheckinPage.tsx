@@ -86,7 +86,7 @@ export function QrCheckinPage() {
         playBeep(false);
       }
     } catch {
-      setBanner({ ok: false, text: "Không kết nối được máy chủ Rust (:8080)." });
+      setBanner({ ok: false, text: "Không kết nối được máy chủ PEC Cloud. Vui lòng kiểm tra mạng!" });
     }
   };
 

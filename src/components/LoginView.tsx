@@ -42,7 +42,7 @@ export function LoginView({ onSuccess }: Props) {
         setError(res.message || "Đăng nhập thất bại.");
       }
     } catch {
-      setError("Không kết nối được máy chủ Rust (:8080).");
+      setError("Không kết nối được máy chủ PEC Cloud. Vui lòng kiểm tra Internet!");
     } finally {
       setLoading(false);
     }

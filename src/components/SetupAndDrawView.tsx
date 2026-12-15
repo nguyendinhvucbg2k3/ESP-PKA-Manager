@@ -177,7 +177,7 @@ export function SetupAndDrawView({ state, user }: Props) {
         setImportMsg(res.message || "Không thể import dữ liệu.");
       }
     } catch {
-      setImportMsg("Lỗi kết nối máy chủ Rust (:8080).");
+      setImportMsg("Lỗi kết nối máy chủ PEC Cloud. Vui lòng thử lại!");
     } finally {
       setImporting(false);
     }

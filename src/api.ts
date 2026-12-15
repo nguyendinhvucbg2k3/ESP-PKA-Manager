@@ -2,33 +2,52 @@ import { AppState } from "./types";
 
 export const CLOUD_ORIGIN = "https://esp-pka-manager-1.onrender.com";
 export const LOCAL_ORIGIN = "http://127.0.0.1:8080";
-const CONN_MODE_KEY = "pec_connection_mode_v3";
+const LEGACY_LOCAL_KEY = "pec_connection_mode_v3";
+const SESSION_MODE_KEY = "pec_session_conn_mode";
 
 export type ConnectionMode = "CLOUD" | "LOCAL";
 
 export function isDesktopRuntime(): boolean {
   if (typeof window === "undefined") return false;
   return (
+    "__TAURI_INTERNALS__" in window ||
     window.location.protocol === "tauri:" ||
     window.location.hostname === "tauri.localhost" ||
+    window.location.hostname.endsWith(".tauri.localhost") ||
     window.location.port === "5173"
   );
 }
 
 export function getConnectionMode(): ConnectionMode {
   if (typeof window === "undefined") return "CLOUD";
+  // Clear legacy localStorage key so Desktop App NEVER stays stuck in LOCAL mode across restarts
+  try {
+    localStorage.removeItem(LEGACY_LOCAL_KEY);
+  } catch {
+    // ignore
+  }
   // When opened directly in a web browser via HTTPS Cloud, always CLOUD
   if (!isDesktopRuntime() && window.location.protocol === "https:") {
     return "CLOUD";
   }
-  const saved = localStorage.getItem(CONN_MODE_KEY);
-  if (saved === "LOCAL") return "LOCAL";
+  // Only allow temporary LOCAL LAN failover within the current session
+  const sessionMode = sessionStorage.getItem(SESSION_MODE_KEY);
+  if (sessionMode === "LOCAL") return "LOCAL";
   return "CLOUD";
 }
 
 export function setConnectionMode(mode: ConnectionMode): void {
   if (typeof window === "undefined") return;
-  localStorage.setItem(CONN_MODE_KEY, mode);
+  try {
+    localStorage.removeItem(LEGACY_LOCAL_KEY);
+  } catch {
+    // ignore
+  }
+  if (mode === "LOCAL") {
+    sessionStorage.setItem(SESSION_MODE_KEY, "LOCAL");
+  } else {
+    sessionStorage.removeItem(SESSION_MODE_KEY);
+  }
 }
 
 export function getApiBase(): string {
