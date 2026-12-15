@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-abyss: #060D1A;
+  --bg-space: #0B1D3A;
+  --bg-card: #0D1E3B;
+  --blue-core: #0066D6;
+  --cyan-accent: #1E96FC;
+}
+
+body {
+  background-color: #060D1A;
+  color: #F0F6FC;
+  font-family: "Be Vietnam Pro", sans-serif;
+  background-image:
+    radial-gradient(circle at 12% 10%, rgba(0, 102, 214, 0.16), transparent 36%),
+    radial-gradient(circle at 88% 22%, rgba(30, 150, 252, 0.11), transparent 38%),
+    linear-gradient(rgba(30, 150, 252, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(30, 150, 252, 0.028) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+  background-attachment: fixed;
+}
+
+body.obs-transparent {
+  background: transparent !important;
+  background-image: none !important;
+}
+
+.hud-card {
+  background: linear-gradient(180deg, rgba(13, 30, 59, 0.9) 0%, rgba(10, 24, 48, 0.94) 100%);
+  border: 1px solid rgba(200, 212, 227, 0.13);
+  backdrop-filter: blur(10px);
+}
+
+.hud-card-active {
+  background: linear-gradient(180deg, rgba(0, 102, 214, 0.24) 0%, rgba(13, 30, 59, 0.96) 100%);
+  border: 1px solid rgba(30, 150, 252, 0.55);
+  box-shadow: 0 0 24px rgba(30, 150, 252, 0.2);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(6, 13, 26, 0.6);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(30, 150, 252, 0.35);
+  border-radius: 999px;
+}
+
+@keyframes marquee {
+  0% { transform: translateX(100%); }
+  100% { transform: translateX(-100%); }
+}
+
+.animate-marquee {
+  display: inline-block;
+  white-space: nowrap;
+  animation: marquee 26s linear infinite;
+}

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sổ tay Hướng dẫn Người mới — Phenikaa Esports Club (PEC)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --abyss: #060D1A;
+      --space: #0B1D3A;
+      --card: #0D1E3B;
+      --blue: #0066D6;
+      --cyan: #1E96FC;
+      --frost: #F0F6FC;
+      --silver: #C8D4E3;
+      --muted: #8FA5C2;
+      --amber: #FBBF24;
+      --emerald: #34D399;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--abyss);
+      color: var(--frost);
+      font-family: "Be Vietnam Pro", sans-serif;
+      line-height: 1.65;
+      background-image:
+        radial-gradient(circle at 15% 8%, rgba(0, 102, 214, 0.2), transparent 36%),
+        radial-gradient(circle at 85% 20%, rgba(30, 150, 252, 0.14), transparent 38%),
+        linear-gradient(rgba(30, 150, 252, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(30, 150, 252, 0.03) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+    }
+    .wrap { max-width: 1060px; margin: 0 auto; padding: 36px 22px 72px; }
+    .hero {
+      background: linear-gradient(135deg, rgba(0, 102, 214, 0.24), rgba(11, 29, 58, 0.94));
+      border: 1px solid rgba(30, 150, 252, 0.5);
+      border-radius: 24px;
+      padding: 36px;
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      box-shadow: 0 0 36px rgba(30, 150, 252, 0.18);
+      margin-bottom: 32px;
+    }
+    .hero img { width: 104px; height: 104px; border-radius: 22px; flex-shrink: 0; box-shadow: 0 0 24px rgba(30, 150, 252, 0.45); }
+    .eyebrow { font-family: "JetBrains Mono", monospace; font-size: 12px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--cyan); }
+    h1 { font-family: "Chakra Petch", sans-serif; font-size: 34px; color: var(--amber); margin: 6px 0; }
+    h2 { font-family: "Chakra Petch", sans-serif; font-size: 22px; color: #fff; margin-bottom: 14px; display: flex; align-items: center; gap: 10px; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 700; background: rgba(30, 150, 252, 0.2); color: var(--cyan); border: 1px solid rgba(30, 150, 252, 0.45); }
+    .card {
+      background: linear-gradient(180deg, rgba(13, 30, 59, 0.92), rgba(9, 22, 44, 0.96));
+      border: 1px solid rgba(200, 212, 227, 0.14);
+      border-radius: 20px;
+      padding: 26px;
+      margin-bottom: 24px;
+    }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+    .step-list { list-style: none; display: grid; gap: 10px; }
+    .step-list li {
+      background: rgba(6, 13, 26, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px;
+      padding: 12px 15px;
+      font-size: 14px;
+      color: var(--silver);
+    }
+    .step-list li strong { color: #fff; }
+    .shot {
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid rgba(30, 150, 252, 0.35);
+      margin-top: 16px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+    code {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 12px;
+      background: rgba(30, 150, 252, 0.16);
+      color: #7dd3fc;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .tip {
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: rgba(52, 211, 153, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.38);
+      color: #a7f3d0;
+      font-size: 13px;
+    }
+    .warn {
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: rgba(251, 191, 36, 0.12);
+      border: 1px solid rgba(251, 191, 36, 0.4);
+      color: #fde68a;
+      font-size: 13px;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    th { font-family: "JetBrains Mono", monospace; font-size: 11px; text-transform: uppercase; color: var(--cyan); background: rgba(6,13,26,0.7); }
+    .print-btn {
+      margin-top: 14px;
+      display: inline-block;
+      padding: 10px 18px;
+      border-radius: 12px;
+      background: var(--blue);
+      color: #fff;
+      font-weight: 700;
+      font-size: 13px;
+      border: none;
+      cursor: pointer;
+    }
+    @media print {
+      body { background: #060D1A !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .print-btn { display: none; }
+      .card { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <img src="screenshots/pec_app_icon.png" alt="PEC Esports Ops" />
+      <div>
+        <div class="eyebrow">SỔ TAY VẬN HÀNH CHÍNH THỨC · PHENIKAA ESPORTS CLUB</div>
+        <h1>PEC ESPORTS OPS — HƯỚNG DẪN NGƯỜI MỚI</h1>
+        <p style="color: var(--silver); font-size: 14px;">
+          Tài liệu hướng dẫn từng bước cho Ban Tổ Chức (Admin · Producer · Leader) sử dụng phần mềm quản lý giải đấu <strong>Liên Quân Mobile · VALORANT · Đấu Trường Chân Lý (TFT)</strong>.
+        </p>
+        <button class="print-btn" onclick="window.print()">In / Lưu thành PDF (Ctrl + P)</button>
+      </div>
+    </header>
+
+    <!-- PHẦN 1: CÀI ĐẶT & ĐĂNG NHẬP -->
+    <section class="card">
+      <h2><span class="badge">BƯỚC 1</span> Cài đặt, Tường lửa &amp; Đăng nhập Bảo mật</h2>
+      <ul class="step-list">
+        <li><strong>1. Cài đặt phần mềm:</strong> Chạy file <code>PEC_Esports_Ops_3.0.0_x64-setup.exe</code>. Nếu Windows SmartScreen hiện cảnh báo lần đầu, bấm <em>More info → Run anyway</em>. (Gỡ cài đặt chuẩn trong <em>Windows Settings → Apps → PEC Esports Ops → Uninstall</em>).</li>
+        <li><strong>2. Mở cổng mạng LAN cho OBS/LED/Điện thoại:</strong> Bấm chuột phải file <code>allow-firewall-lan.ps1</code> → chọn <em>Run with PowerShell as Administrator</em> (làm 1 lần duy nhất).</li>
+        <li><strong>3. Đăng nhập &amp; Ghi nhớ phiên:</strong> Nhập tài khoản được System Admin cấp, tick chọn <em>"Ghi nhớ phiên đăng nhập"</em> để tự đăng nhập ở các lần mở sau.</li>
+        <li><strong>4. Quên mật khẩu?</strong> Bấm <em>"Quên tài khoản / mật khẩu?"</em> → điền tên &amp; SĐT → thông báo đỏ bắn trực tiếp lên máy System Admin để cấp mã tạm trong 5 giây.</li>
+      </ul>
+      <img class="shot" src="screenshots/01_login.png" alt="Màn hình đăng nhập PEC Esports Ops" />
+    </section>
+
+    <!-- PHẦN 2: PHÂN QUYỀN 3 CẤP -->
+    <section class="card">
+      <h2><span class="badge">BƯỚC 2</span> Hiểu rõ Phân quyền 3 Cấp (RBAC)</h2>
+      <table>
+        <thead>
+          <tr><th>Cấp bậc</th><th>Vai trò thực tế</th><th>Quyền thao tác chính</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Cấp 1 · System Admin</strong></td><td>Trưởng BTC</td><td>Toàn quyền: tạo/khóa tài khoản, cấp lại mật khẩu quên, ghim IP hội trường, chốt hoàn cọc, backup SQLite &amp; xem Audit Log.</td></tr>
+          <tr><td><strong>Cấp 2 · Producer</strong></td><td>Chủ nhiệm / PCN</td><td>Kê khai giải, Import Google Form, Bốc thăm chia bảng, điều hành nhánh cây SVG / Map Veto / TFT, áp phạt cọc &amp; điều khiển OBS/LED.</td></tr>
+          <tr><td><strong>Cấp 3 · Leader</strong></td><td>Trưởng/Phó ban</td><td>Quét QR Check-in trên điện thoại, xếp chỗ ngồi hội trường, nhập tỉ số &amp; gửi báo cáo khiếu nại.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- PHẦN 3: GOOGLE FORM & BỐC THĂM -->
+    <section class="card">
+      <h2><span class="badge">BƯỚC 3</span> Tự động tạo Google Form, Import &amp; Bốc thăm Chia bảng</h2>
+      <ul class="step-list">
+        <li><strong>1. Chọn bộ môn:</strong> Bấm chuyển nhanh <code>Liên Quân</code> / <code>VALORANT</code> / <code>TFT</code> ngay trên Sidebar bên trái.</li>
+        <li><strong>2. Tạo Google Form 1-Click:</strong> Vào <em>Google Form · Kê khai · Bốc thăm</em> → bấm <em>Cài đặt cầu nối 1 lần (60 giây)</em> → dán mã lên <code>script.google.com</code> → Deploy Web App → dán link vào phần mềm → bấm <strong>Tạo Google Form tự động</strong>.</li>
+        <li><strong>3. Import &amp; Quét trùng UID:</strong> Form không thu MSSV và để ô Khoa tự nhập (không bắt buộc). Bấm <em>Import &amp; Quét trùng UID / Riot ID</em> để đưa danh sách vào SQLite.</li>
+        <li><strong>4. Bốc thăm chia bảng:</strong> Kéo-thả thủ công từng đội giữa các bảng hoặc bấm <em>Random chia bảng ngay</em> (có màn hình <code>/live-draw</code> quay số trực tiếp lên LED).</li>
+      </ul>
+      <img class="shot" src="screenshots/02_overview_bracket.png" alt="Tổng quan & Nhánh đấu cây SVG" />
+    </section>
+
+    <!-- PHẦN 4: 3 BỘ MÔN CHUYÊN SÂU -->
+    <section class="card">
+      <h2><span class="badge">BƯỚC 4</span> Vận hành 3 Bộ môn: Liên Quân · VALORANT · TFT</h2>
+      <div class="grid-2">
+        <div>
+          <h3 style="color: #fb7185; font-family: 'Chakra Petch', sans-serif; margin-bottom: 8px;">VALORANT — Map Veto Studio</h3>
+          <p style="font-size: 13px; color: var(--silver);">
+            Chọn BO1/BO3/BO5 → bấm <strong>BAN / PICK</strong> trên 7 bản đồ thi đấu và chọn phe <strong>ATK / DEF</strong>. Đồng bộ tức thì sang OBS tại <code>/obs/veto</code>.
+          </p>
+          <img class="shot" src="screenshots/03_valorant_veto.png" alt="VALORANT Map Veto" />
+        </div>
+        <div>
+          <h3 style="color: #c084fc; font-family: 'Chakra Petch', sans-serif; margin-bottom: 8px;">TFT — Lobby 8 người &amp; Checkmate</h3>
+          <p style="font-size: 13px; color: var(--silver);">
+            Chạm chọn hạng <code>1→8</code> (chống trùng hạng) → tự cộng điểm chuẩn Riot (<code>8→1</code>). Bấm <strong>Xếp lại Lobby (Reseed)</strong> sau mỗi ván và bật <strong>Checkmate 20đ</strong> cho Chung kết (<code>/obs/tft</code>).
+          </p>
+          <img class="shot" src="screenshots/04_tft_lobby.png" alt="TFT Lobby 8 người" />
+        </div>
+      </div>
+    </section>
+
+    <!-- PHẦN 5: IP HỘI TRƯỜNG & QUÉT QR 1-FORM -->
+    <section class="card">
+      <h2><span class="badge">BƯỚC 5</span> Ghim IP Hội trường, Bật 4G &amp; Quét QR Check-in 1-Form</h2>
+      <ul class="step-list">
+        <li><strong>1. Ghim IP Hội trường:</strong> Vào <em>IP Hội trường · 4G · OBS/LED</em> → bấm <strong>+ Ghim IP hội trường hiện tại</strong> để lưu IP Wi-Fi/LAN hợp lệ tại nơi thi đấu.</li>
+        <li><strong>2. Quét QR bằng điện thoại 4G:</strong> Bấm <strong>Bật Cổng 4G HTTPS (0đ)</strong> (sử dụng Cloudflare Quick Tunnel miễn phí) để điện thoại dùng 4G vẫn mở được Camera HTTPS quét QR.</li>
+        <li><strong>3. Thao tác quét (&lt; 3 giây/đội):</strong> Leader quét mã QR → hiện đúng <strong>1 Form xác nhận duy nhất</strong> (Tên đội, Bàn ngồi, Cọc, 5+2 mặc định tick sẵn, Nhãn IP 🟢/🟡/🔴) → bấm <strong>XÁC NHẬN CHECK-IN</strong> → Sơ đồ chỗ ngồi tự chuyển xanh ngay lập tức!</li>
+      </ul>
+      <div class="grid-2">
+        <img class="shot" src="screenshots/05_network_ip_obs.png" alt="IP Hội trường & OBS" />
+        <img class="shot" src="screenshots/06_qr_checkin.png" alt="Form Quét QR Check-in 1-chạm" />
+      </div>
+      <div class="tip">
+        <strong>Mẹo kiểm soát gian lận:</strong> Bật công tắc <em>"Chế độ Khóa chặt IP Hội trường (Strict Mode)"</em> nếu muốn tự động chặn mọi lượt Check-in từ IP lạ ngoài địa điểm thi đấu.
+      </div>
+    </section>
+
+    <!-- PHẦN 6: OBS, MÀN HÌNH LED & QUYẾT TOÁN CỌC -->
+    <section class="card">
+      <h2><span class="badge">BƯỚC 6</span> Trình chiếu OBS, Màn hình LED &amp; Quyết toán Cọc cuối giải</h2>
+      <ul class="step-list">
+        <li><strong>1. Ghép OBS Studio:</strong> Tạo nguồn <em>Browser Source</em> (1920×1080) và dán link <code>/obs/bracket</code>, <code>/obs/scoreboard</code>, <code>/obs/veto</code> hoặc <code>/obs/tft</code> (nền trong suốt, tự cập nhật &lt; 10ms).</li>
+        <li><strong>2. Chiếu Màn hình LED Hội trường:</strong> Mở Fullscreen (F11) trang <code>/led</code> trên máy chiếu chính; nhập thông báo khẩn (Ticker) để chạy chữ trực tiếp.</li>
+        <li><strong>3. Quyết toán Cọc &amp; Sao lưu:</strong> Vào <em>Xử phạt &amp; Quyết toán Cọc</em> → bấm <strong>Xuất file CSV Quyết toán</strong> để đối soát hoàn cọc minh bạch. Dữ liệu SQLite được tự động sao lưu mỗi 5 phút tại <code>%LOCALAPPDATA%\pec-esports-desktop-data\backups</code>.</li>
+      </ul>
+      <img class="shot" src="screenshots/07_stage_led.png" alt="Màn hình LED 16:9 Realtime" />
+      <div class="warn">
+        <strong>Lưu ý ngày thi đấu:</strong> Luôn cắm sạc cho laptop chạy phần mềm PEC Esports Ops và tránh để Windows tự Sleep trong giờ thi đấu để máy chủ nội bộ (:8080) hoạt động liên tục.
+      </div>
+    </section>
+  </div>
+</body>
+</html>

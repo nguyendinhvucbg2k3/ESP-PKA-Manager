@@ -1,0 +1,1878 @@
+use crate::db::{
+    create_default_tft_state, create_default_valorant_veto, create_sqlite_backup,
+    record_checkin_sqlite, save_state,
+};
+use crate::importer::{
+    fetch_google_sheet_csv, parse_registration_csv, rebuild_brackets_from_teams,
+    run_smart_random_draw,
+};
+use crate::models::*;
+use crate::network::{
+    classify_client_ip, detect_lan_ip, fetch_public_wan_ip, hash_password, verify_password,
+    verify_qr_signature,
+};
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        ConnectInfo, Path, Query, State,
+    },
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::{get, post, put},
+    Json, Router,
+};
+use futures_util::{SinkExt, StreamExt};
+use rand::Rng;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use tokio::sync::broadcast;
+use tower_http::cors::CorsLayer;
+use tower_http::services::{ServeDir, ServeFile};
+
+pub struct SharedServerState {
+    pub app: RwLock<AppState>,
+    pub db_path: PathBuf,
+    pub tx: broadcast::Sender<String>,
+    pub tunnel_child: RwLock<Option<std::process::Child>>,
+    pub sessions: RwLock<HashMap<String, String>>, // session_token -> account_id
+    pub failed_logins: RwLock<HashMap<String, (u32, i64)>>, // key -> (count, unlock_epoch)
+}
+
+impl SharedServerState {
+    pub fn persist_and_broadcast(&self) {
+        if let Ok(guard) = self.app.read() {
+            save_state(&self.db_path, &guard);
+            let public_state = PublicAppState::from(&*guard);
+            if let Ok(payload) = serde_json::to_string(&public_state) {
+                let _ = self.tx.send(payload);
+            }
+        }
+    }
+}
+
+fn extract_real_ip(headers: &HeaderMap, addr: SocketAddr) -> String {
+    if let Some(cf) = headers.get("cf-connecting-ip").and_then(|v| v.to_str().ok()) {
+        return cf.trim().to_string();
+    }
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        if let Some(first) = xff.split(',').next() {
+            return first.trim().to_string();
+        }
+    }
+    addr.ip().to_string()
+}
+
+fn push_audit(
+    state: &mut AppState,
+    actor: &str,
+    tier: RoleTier,
+    action: &str,
+    target: &str,
+    detail: &str,
+    ip: Option<String>,
+) {
+    state.audit_logs.insert(
+        0,
+        AuditLog {
+            id: format!("aud-{}", chrono::Utc::now().timestamp_millis()),
+            timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+            actor_name: actor.to_string(),
+            actor_tier: tier,
+            action: action.to_string(),
+            target: target.to_string(),
+            detail: detail.to_string(),
+            ip,
+        },
+    );
+    state.audit_logs.truncate(120);
+}
+
+/* ==================== HANDLERS ==================== */
+
+async fn get_state(State(shared): State<Arc<SharedServerState>>) -> Json<PublicAppState> {
+    let guard = shared.app.read().unwrap();
+    Json(PublicAppState::from(&*guard))
+}
+
+#[derive(Deserialize)]
+struct LoginReq {
+    username: String,
+    password: String,
+}
+
+async fn login_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<LoginReq>,
+) -> impl IntoResponse {
+    let client_ip = extract_real_ip(&headers, addr);
+    let lock_key = format!("{}:{}", client_ip, req.username.trim().to_lowercase());
+    let now_epoch = chrono::Utc::now().timestamp();
+
+    // Check 60s brute-force lockout
+    if let Ok(fl) = shared.failed_logins.read() {
+        if let Some((count, unlock_at)) = fl.get(&lock_key) {
+            if *count >= 5 && now_epoch < *unlock_at {
+                let remain = *unlock_at - now_epoch;
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({
+                        "ok": false,
+                        "message": format!("Nhập sai quá 5 lần. Vui lòng thử lại sau {} giây hoặc bấm 'Quên mật khẩu' để báo Admin.", remain)
+                    })),
+                );
+            }
+        }
+    }
+
+    let matched_account: Option<SafeAccount> = {
+        let guard = shared.app.read().unwrap();
+        guard
+            .accounts
+            .iter()
+            .find(|a| {
+                a.active
+                    && a.username.eq_ignore_ascii_case(req.username.trim())
+                    && verify_password(&a.username, &req.password, &a.password_hash)
+            })
+            .map(SafeAccount::from)
+    };
+
+    match matched_account {
+        Some(acc) => {
+            if let Ok(mut fl) = shared.failed_logins.write() {
+                fl.remove(&lock_key);
+            }
+            let rand_num: u64 = rand::thread_rng().gen();
+            let token = format!(
+                "veo_{}_{:016x}",
+                chrono::Utc::now().timestamp_millis(),
+                rand_num
+            );
+            if let Ok(mut sess) = shared.sessions.write() {
+                sess.insert(token.clone(), acc.id.clone());
+            }
+            {
+                let mut guard = shared.app.write().unwrap();
+                push_audit(
+                    &mut guard,
+                    &acc.name,
+                    acc.tier.clone(),
+                    "ĐĂNG NHẬP HỆ THỐNG",
+                    &acc.username,
+                    &format!("Đăng nhập thành công từ IP {}", client_ip),
+                    Some(client_ip),
+                );
+            }
+            shared.persist_and_broadcast();
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "token": token, "account": acc })),
+            )
+        }
+        None => {
+            if let Ok(mut fl) = shared.failed_logins.write() {
+                let entry = fl.entry(lock_key).or_insert((0, 0));
+                entry.0 += 1;
+                if entry.0 >= 5 {
+                    entry.1 = now_epoch + 60;
+                }
+            }
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({
+                    "ok": false,
+                    "message": "Sai tên đăng nhập hoặc mật khẩu (hoặc tài khoản đã bị khóa)."
+                })),
+            )
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SessionQuery {
+    token: Option<String>,
+}
+
+async fn session_me(
+    State(shared): State<Arc<SharedServerState>>,
+    headers: HeaderMap,
+    Query(q): Query<SessionQuery>,
+) -> impl IntoResponse {
+    let token = headers
+        .get("x-veloce-token")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+        .or(q.token);
+
+    if let Some(tok) = token {
+        let acc_id = shared.sessions.read().ok().and_then(|s| s.get(&tok).cloned());
+        if let Some(id) = acc_id {
+            let guard = shared.app.read().unwrap();
+            if let Some(acc) = guard.accounts.iter().find(|a| a.id == id && a.active) {
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": true, "account": SafeAccount::from(acc) })),
+                );
+            }
+        }
+    }
+    (StatusCode::UNAUTHORIZED, Json(json!({ "ok": false })))
+}
+
+#[derive(Deserialize)]
+struct LogoutReq {
+    token: Option<String>,
+}
+
+async fn logout_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<LogoutReq>,
+) -> Json<Value> {
+    if let Some(tok) = req.token {
+        if let Ok(mut sess) = shared.sessions.write() {
+            sess.remove(&tok);
+        }
+    }
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ForgotReq {
+    reporter_name: String,
+    username_hint: String,
+    contact: String,
+    department: String,
+    note: String,
+}
+
+async fn forgot_password_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<ForgotReq>,
+) -> Json<Value> {
+    let client_ip = extract_real_ip(&headers, addr);
+    let item = RecoveryRequest {
+        id: format!("rec-{}", chrono::Utc::now().timestamp_millis()),
+        reporter_name: req.reporter_name.clone(),
+        username_hint: req.username_hint.clone(),
+        contact: req.contact,
+        department: req.department,
+        note: req.note,
+        client_ip: client_ip.clone(),
+        timestamp: chrono::Local::now().format("%H:%M:%S %d/%m").to_string(),
+        status: "OPEN".to_string(),
+        resolved_by: None,
+        issued_temp_password: None,
+    };
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.recovery_requests.insert(0, item);
+        push_audit(
+            &mut guard,
+            &req.reporter_name,
+            RoleTier::Leader,
+            "BÁO QUÊN MẬT KHẨU",
+            &req.username_hint,
+            &format!("Gửi yêu cầu khôi phục tài khoản tới Admin từ IP {}", client_ip),
+            Some(client_ip),
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({
+        "ok": true,
+        "message": "Đã gửi báo cáo trực tiếp tới System Admin (PEC)! Vui lòng chờ Admin cấp lại mật khẩu tạm."
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResetRecoveryReq {
+    account_id: Option<String>,
+    admin_name: String,
+}
+
+async fn resolve_recovery_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+    Json(req): Json<ResetRecoveryReq>,
+) -> Json<Value> {
+    let temp_pin: u32 = rand::thread_rng().gen_range(100000..999999);
+    let temp_pw = format!("VEO{}", temp_pin);
+    let mut updated_username = String::new();
+
+    {
+        let mut guard = shared.app.write().unwrap();
+        let hint = guard
+            .recovery_requests
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.username_hint.clone())
+            .unwrap_or_default();
+
+        if let Some(acc) = guard.accounts.iter_mut().find(|a| {
+            req.account_id
+                .as_deref()
+                .map(|aid| a.id == aid)
+                .unwrap_or_else(|| a.username.eq_ignore_ascii_case(&hint))
+        }) {
+            acc.password_hash = hash_password(&acc.username, &temp_pw);
+            acc.active = true;
+            updated_username = acc.username.clone();
+        }
+
+        if let Some(rec) = guard.recovery_requests.iter_mut().find(|r| r.id == id) {
+            rec.status = "RESOLVED".to_string();
+            rec.resolved_by = Some(req.admin_name.clone());
+            rec.issued_temp_password = Some(temp_pw.clone());
+        }
+
+        push_audit(
+            &mut guard,
+            &req.admin_name,
+            RoleTier::Admin,
+            "CẤP LẠI MẬT KHẨU TẠM",
+            &updated_username,
+            "Admin đã đặt lại mật khẩu tạm thời cho tài khoản bị quên.",
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "tempPassword": temp_pw, "username": updated_username }))
+}
+
+/* ==================== NETWORK & VENUE IP ==================== */
+async fn refresh_network(State(shared): State<Arc<SharedServerState>>) -> Json<VenueNetworkConfig> {
+    let lan = detect_lan_ip();
+    let wan = fetch_public_wan_ip().await;
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.network.lan_ip = lan;
+        guard.network.public_wan_ip = wan;
+    }
+    shared.persist_and_broadcast();
+    let guard = shared.app.read().unwrap();
+    Json(guard.network.clone())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WhitelistReq {
+    ip: Option<String>,
+    pin_current_venue: Option<bool>,
+    strict_venue_ip_mode: Option<bool>,
+    remove_ip: Option<String>,
+}
+
+async fn update_whitelist(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<WhitelistReq>,
+) -> Json<VenueNetworkConfig> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        if let Some(strict) = req.strict_venue_ip_mode {
+            guard.network.strict_venue_ip_mode = strict;
+        }
+        if req.pin_current_venue.unwrap_or(false) {
+            let lan = guard.network.lan_ip.clone();
+            let wan = guard.network.public_wan_ip.clone();
+            if !guard.network.whitelisted_ips.contains(&lan) {
+                guard.network.whitelisted_ips.push(lan);
+            }
+            if !wan.starts_with("Offline")
+                && !wan.starts_with("Đang")
+                && !guard.network.whitelisted_ips.contains(&wan)
+            {
+                guard.network.whitelisted_ips.push(wan);
+            }
+        }
+        if let Some(ip) = req.ip {
+            let clean = ip.trim().to_string();
+            if !clean.is_empty() && !guard.network.whitelisted_ips.contains(&clean) {
+                guard.network.whitelisted_ips.push(clean);
+            }
+        }
+        if let Some(rem) = req.remove_ip {
+            guard.network.whitelisted_ips.retain(|x| x != &rem);
+        }
+        push_audit(
+            &mut guard,
+            "Admin",
+            RoleTier::Admin,
+            "CẬP NHẬT IP HỘI TRƯỜNG",
+            "Venue IP Whitelist",
+            "Cập nhật danh sách IP hợp lệ tại địa điểm thi đấu",
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    let guard = shared.app.read().unwrap();
+    Json(guard.network.clone())
+}
+
+#[derive(Deserialize)]
+struct TunnelReq {
+    action: String, // "start" | "stop"
+    manual_url: Option<String>,
+}
+
+async fn toggle_tunnel(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<TunnelReq>,
+) -> Json<Value> {
+    if req.action == "stop" {
+        if let Ok(mut child_guard) = shared.tunnel_child.write() {
+            if let Some(mut c) = child_guard.take() {
+                let _ = c.kill();
+            }
+        }
+        {
+            let mut guard = shared.app.write().unwrap();
+            guard.network.tunnel_running = false;
+            guard.network.tunnel_url = None;
+        }
+        shared.persist_and_broadcast();
+        return Json(json!({ "ok": true, "message": "Đã tắt cổng 4G HTTPS Tunnel." }));
+    }
+
+    if let Some(url) = req.manual_url.filter(|u| !u.trim().is_empty()) {
+        {
+            let mut guard = shared.app.write().unwrap();
+            guard.network.tunnel_running = true;
+            guard.network.tunnel_url = Some(url.trim().trim_end_matches('/').to_string());
+        }
+        shared.persist_and_broadcast();
+        return Json(json!({ "ok": true, "message": "Đã gắn link HTTPS Tunnel thủ công." }));
+    }
+
+    // Try spawning `cloudflared tunnel --url http://127.0.0.1:8080`
+    let spawn_res = std::process::Command::new("cloudflared")
+        .args(["tunnel", "--url", "http://127.0.0.1:8080"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn();
+
+    match spawn_res {
+        Ok(mut child) => {
+            let stderr = child.stderr.take();
+            if let Ok(mut cg) = shared.tunnel_child.write() {
+                *cg = Some(child);
+            }
+            let shared_clone = shared.clone();
+            std::thread::spawn(move || {
+                if let Some(err_stream) = stderr {
+                    use std::io::{BufRead, BufReader};
+                    let reader = BufReader::new(err_stream);
+                    for line in reader.lines().flatten() {
+                        if let Some(idx) = line.find("https://") {
+                            let part = &line[idx..];
+                            let url = part.split_whitespace().next().unwrap_or("").to_string();
+                            if url.contains("trycloudflare.com") {
+                                {
+                                    let mut guard = shared_clone.app.write().unwrap();
+                                    guard.network.tunnel_running = true;
+                                    guard.network.tunnel_url = Some(url);
+                                }
+                                shared_clone.persist_and_broadcast();
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+            Json(json!({
+                "ok": true,
+                "message": "Đang khởi động Cloudflare Quick Tunnel (0đ)... Link HTTPS sẽ hiện sau 3–5 giây."
+            }))
+        }
+        Err(_) => Json(json!({
+            "ok": false,
+            "message": "Máy chưa cài `cloudflared`. Chạy `winget install Cloudflare.cloudflared` (10 giây) để bật cổng 4G HTTPS miễn phí, hoặc dán link Tunnel thủ công."
+        })),
+    }
+}
+
+/* ==================== 3-TIER ACCOUNTS (ADMIN) ==================== */
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateAccountReq {
+    name: String,
+    username: String,
+    pin: String,
+    title: String,
+    tier: RoleTier,
+    department: String,
+    assigned_groups: Vec<String>,
+}
+
+async fn create_account(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<CreateAccountReq>,
+) -> Json<Value> {
+    let pw_hash = hash_password(&req.username, &req.pin);
+    let acc = Account {
+        id: format!("acc-{}", chrono::Utc::now().timestamp_millis()),
+        name: req.name,
+        username: req.username,
+        password_hash: pw_hash,
+        title: req.title,
+        tier: req.tier,
+        department: req.department,
+        assigned_groups: req.assigned_groups,
+        active: true,
+    };
+    let safe = SafeAccount::from(&acc);
+    {
+        let mut guard = shared.app.write().unwrap();
+        push_audit(
+            &mut guard,
+            "Admin",
+            RoleTier::Admin,
+            "TẠO TÀI KHOẢN 3 CẤP",
+            &acc.name,
+            &format!("Cấp {:?} · Ban {}", acc.tier, acc.department),
+            None,
+        );
+        guard.accounts.push(acc);
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "account": safe }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateAccountReq {
+    tier: Option<RoleTier>,
+    department: Option<String>,
+    pin: Option<String>,
+    active: Option<bool>,
+    title: Option<String>,
+}
+
+async fn update_account(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateAccountReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        if let Some(a) = guard.accounts.iter_mut().find(|x| x.id == id) {
+            if let Some(t) = req.tier { a.tier = t; }
+            if let Some(d) = req.department { a.department = d; }
+            if let Some(p) = req.pin.filter(|s| !s.trim().is_empty()) {
+                a.password_hash = hash_password(&a.username, &p);
+            }
+            if let Some(act) = req.active { a.active = act; }
+            if let Some(title) = req.title { a.title = title; }
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+async fn delete_account(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        if id != "acc-admin" {
+            guard.accounts.retain(|x| x.id != id);
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+/* ==================== TOURNAMENT SETUP, GOOGLE SHEET IMPORT & SMART DRAW ==================== */
+async fn setup_tournament(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(cfg): Json<TournamentConfig>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.config = cfg.clone();
+        guard.matches = rebuild_brackets_from_teams(&guard.teams, cfg.group_count, cfg.default_bo);
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Admin,
+            "KÊ KHAI THÔNG TIN GIẢI",
+            &cfg.name,
+            &format!(
+                "{} · {} bảng · {}+{} người · Thể thức {}",
+                cfg.discipline, cfg.group_count, cfg.main_players, cfg.sub_players, cfg.format
+            ),
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportCsvReq {
+    csv_text: Option<String>,
+    google_sheet_url: Option<String>,
+    replace_existing: Option<bool>,
+}
+
+async fn import_teams_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<ImportCsvReq>,
+) -> Json<Value> {
+    let csv_content = if let Some(url) = req.google_sheet_url.filter(|s| !s.trim().is_empty()) {
+        match fetch_google_sheet_csv(&url).await {
+            Ok(text) => text,
+            Err(e) => return Json(json!({ "ok": false, "message": e })),
+        }
+    } else if let Some(text) = req.csv_text {
+        text
+    } else {
+        return Json(json!({ "ok": false, "message": "Chưa cung cấp file CSV hoặc link Google Sheet." }));
+    };
+
+    let (deposit_req, main_players, discipline, existing_snapshot) = {
+        let guard = shared.app.read().unwrap();
+        let existing = if req.replace_existing.unwrap_or(false) {
+            Vec::new()
+        } else {
+            guard.teams.clone()
+        };
+        (
+            guard.config.deposit_per_team,
+            guard.config.main_players,
+            guard.config.discipline.clone(),
+            existing,
+        )
+    };
+
+    match parse_registration_csv(&csv_content, &existing_snapshot, deposit_req, main_players, &discipline) {
+        Ok((new_teams, report)) => {
+            {
+                let mut guard = shared.app.write().unwrap();
+                if req.replace_existing.unwrap_or(false) {
+                    guard.teams = new_teams;
+                } else {
+                    guard.teams.extend(new_teams);
+                }
+                push_audit(
+                    &mut guard,
+                    "BTC",
+                    RoleTier::Producer,
+                    "IMPORT GOOGLE FORM / CSV",
+                    &format!("{} đội mới", report.imported_count),
+                    &format!(
+                        "Trùng MSSV: {} · Trùng UID: {}",
+                        report.duplicate_student_ids.len(),
+                        report.duplicate_uids.len()
+                    ),
+                    None,
+                );
+            }
+            shared.persist_and_broadcast();
+            Json(json!({ "ok": true, "report": report }))
+        }
+        Err(e) => Json(json!({ "ok": false, "message": e })),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SmartDrawReq {
+    anti_same_faculty: bool,
+    live_draw_effect: Option<bool>,
+}
+
+async fn smart_draw_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<SmartDrawReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        let gc = guard.config.group_count;
+        let bo = guard.config.default_bo;
+        let (last_t, last_g) = run_smart_random_draw(&mut guard.teams, gc, req.anti_same_faculty);
+        guard.matches = rebuild_brackets_from_teams(&guard.teams, gc, bo);
+        guard.live_draw = LiveDrawState {
+            is_drawing: req.live_draw_effect.unwrap_or(false),
+            last_drawn_team: last_t,
+            last_drawn_group: last_g,
+            anti_same_faculty: req.anti_same_faculty,
+        };
+        let team_count = guard.teams.len();
+        push_audit(
+            &mut guard,
+            "BTC",
+            RoleTier::Producer,
+            "BỐC THĂM CHIA BẢNG TỰ ĐỘNG",
+            &format!("{} đội / {} bảng", team_count, gc),
+            if req.anti_same_faculty {
+                "Bật chống đụng cùng Khoa/Lớp Vòng 1 & cập nhật cây nhánh đấu"
+            } else {
+                "Chia bảng ngẫu nhiên & cập nhật cây nhánh đấu"
+            },
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ManualAssignGroupReq {
+    team_id: String,
+    group: String,
+}
+
+async fn manual_assign_group(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<ManualAssignGroupReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        let next_seed = guard
+            .teams
+            .iter()
+            .filter(|t| t.group == req.group && t.id != req.team_id)
+            .count() as u32
+            + 1;
+        if let Some(team) = guard.teams.iter_mut().find(|t| t.id == req.team_id) {
+            team.group = req.group.clone();
+            team.seed = next_seed;
+            team.code = format!("{}{}", req.group, next_seed);
+        }
+        let gc = guard.config.group_count;
+        let bo = guard.config.default_bo;
+        guard.matches = rebuild_brackets_from_teams(&guard.teams, gc, bo);
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+/* ==================== ULTRA-FAST 1-FORM QR CHECK-IN + VENUE IP CHECK ==================== */
+#[derive(Deserialize)]
+struct QrLookupQuery {
+    token: String,
+    sig: Option<String>,
+    leader_name: Option<String>,
+}
+
+async fn qr_checkin_lookup(
+    State(shared): State<Arc<SharedServerState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<QrLookupQuery>,
+) -> Json<Value> {
+    let client_ip = extract_real_ip(&headers, addr);
+    let guard = shared.app.read().unwrap();
+    let clean = q.token.trim().to_uppercase();
+
+    let team = guard.teams.iter().find(|t| {
+        t.qr_token.to_uppercase() == clean
+            || t.code.to_uppercase() == clean
+            || t.short_tag.to_uppercase() == clean
+    });
+
+    let is_auth_leader = q
+        .leader_name
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let ip_status = classify_client_ip(&client_ip, &guard.network, is_auth_leader);
+
+    match team {
+        Some(t) => {
+            let sig_ok = verify_qr_signature(&t.qr_token, q.sig.as_deref());
+            let seat_code = guard
+                .seats
+                .iter()
+                .find(|s| s.team_id.as_deref() == Some(&t.id))
+                .map(|s| format!("{} · Bàn {}", s.hall, s.code))
+                .unwrap_or_else(|| format!("Bảng {} · {}", t.group, t.code));
+            Json(json!({
+                "ok": sig_ok,
+                "sigValid": sig_ok,
+                "team": t,
+                "seatLabel": seat_code,
+                "clientIp": client_ip,
+                "ipStatus": ip_status,
+                "strictBlocked": guard.network.strict_venue_ip_mode && ip_status == "SUSPICIOUS",
+                "message": if sig_ok { "Tìm thấy hồ sơ đội tuyển" } else { "Cảnh báo: Chữ ký mã QR không hợp lệ!" }
+            }))
+        }
+        None => Json(json!({
+            "ok": false,
+            "clientIp": client_ip,
+            "ipStatus": ip_status,
+            "message": format!("Không tìm thấy đội với mã '{}'", q.token)
+        })),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QrConfirmReq {
+    team_id: String,
+    present_player_ids: Vec<String>,
+    checked_in_by: String,
+    leader_authenticated: Option<bool>,
+}
+
+async fn qr_checkin_confirm(
+    State(shared): State<Arc<SharedServerState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<QrConfirmReq>,
+) -> Json<Value> {
+    let client_ip = extract_real_ip(&headers, addr);
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("Mobile Browser")
+        .chars()
+        .take(64)
+        .collect::<String>();
+
+    let now_hm = chrono::Local::now().format("%H:%M").to_string();
+    let now_hms = chrono::Local::now().format("%H:%M:%S").to_string();
+    let checkin_log_to_save: CheckInLog;
+
+    {
+        let mut guard = shared.app.write().unwrap();
+        let ip_status = classify_client_ip(
+            &client_ip,
+            &guard.network,
+            req.leader_authenticated.unwrap_or(true),
+        );
+
+        if guard.network.strict_venue_ip_mode && ip_status == "SUSPICIOUS" {
+            return Json(json!({
+                "ok": false,
+                "ipStatus": ip_status,
+                "clientIp": client_ip,
+                "message": format!("Chặn Check-in: IP {} không nằm trong danh sách IP hội trường!", client_ip)
+            }));
+        }
+
+        let mut main_present = 0usize;
+        let mut sub_present = 0usize;
+        let team_code: String;
+        let team_name: String;
+
+        if let Some(team) = guard.teams.iter_mut().find(|t| t.id == req.team_id) {
+            team.checked_in = true;
+            team.checked_in_at = Some(now_hm.clone());
+            team.checked_in_by = Some(req.checked_in_by.clone());
+            team.checked_in_ip = Some(client_ip.clone());
+            team.checked_in_ip_status = Some(ip_status.clone());
+
+            for p in &mut team.roster {
+                let present = if req.present_player_ids.is_empty() {
+                    p.role == "MAIN"
+                } else {
+                    req.present_player_ids.contains(&p.id)
+                };
+                p.checked_in = present;
+                if present {
+                    if p.role == "MAIN" { main_present += 1; } else { sub_present += 1; }
+                }
+            }
+            team_code = team.code.clone();
+            team_name = format!("[{}] {}", team.short_tag, team.name);
+        } else {
+            return Json(json!({ "ok": false, "message": "Không tìm thấy đội tuyển." }));
+        }
+
+        // Update seating map status to READY automatically
+        for seat in &mut guard.seats {
+            if seat.team_id.as_deref() == Some(&req.team_id) && seat.status != "PLAYING" {
+                seat.status = "READY".to_string();
+            }
+        }
+
+        let log = CheckInLog {
+            id: format!("chk-{}", chrono::Utc::now().timestamp_millis()),
+            timestamp: now_hms,
+            team_id: req.team_id.clone(),
+            team_code: team_code.clone(),
+            team_name: team_name.clone(),
+            checked_in_by: req.checked_in_by.clone(),
+            client_ip: client_ip.clone(),
+            ip_status: ip_status.clone(),
+            user_agent: ua,
+            main_present,
+            sub_present,
+        };
+        guard.checkin_logs.insert(0, log.clone());
+        checkin_log_to_save = log;
+
+        push_audit(
+            &mut guard,
+            &req.checked_in_by,
+            RoleTier::Leader,
+            "CHECK-IN QR THÀNH CÔNG",
+            &team_name,
+            &format!(
+                "Có mặt {main_present} chính + {sub_present} dự bị · IP: {client_ip} ({ip_status})"
+            ),
+            Some(client_ip.clone()),
+        );
+    }
+
+    record_checkin_sqlite(&shared.db_path, &checkin_log_to_save);
+    shared.persist_and_broadcast();
+
+    Json(json!({
+        "ok": true,
+        "clientIp": client_ip,
+        "message": "Check-in thành công!"
+    }))
+}
+
+/* ==================== SEATING, BRACKET SCORES, DISPUTES, DEPOSITS, TASKS, LED ==================== */
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SeatUpdateReq {
+    team_id: Option<String>,
+    clear_team: Option<bool>,
+    status: Option<String>,
+    note: Option<String>,
+}
+
+async fn update_seat(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+    Json(req): Json<SeatUpdateReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        if let Some(ref tid) = req.team_id {
+            for s in &mut guard.seats {
+                if s.team_id.as_deref() == Some(tid.as_str()) && s.id != id {
+                    s.team_id = None;
+                    s.status = "EMPTY".to_string();
+                }
+            }
+        }
+        if let Some(seat) = guard.seats.iter_mut().find(|s| s.id == id) {
+            if req.clear_team.unwrap_or(false) {
+                seat.team_id = None;
+                seat.status = "EMPTY".to_string();
+            } else if let Some(tid) = req.team_id {
+                seat.team_id = Some(tid);
+                if seat.status == "EMPTY" {
+                    seat.status = "ASSIGNED".to_string();
+                }
+            }
+            if let Some(st) = req.status {
+                seat.status = st;
+            }
+            if let Some(n) = req.note {
+                seat.note = if n.is_empty() { None } else { Some(n) };
+            }
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MatchScoreReq {
+    score_a: u32,
+    score_b: u32,
+    status: Option<String>,
+    approve_now: Option<bool>,
+    actor_name: Option<String>,
+}
+
+async fn update_match_score(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+    Json(req): Json<MatchScoreReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        let actor = req.actor_name.unwrap_or_else(|| "BTC".to_string());
+        let approve = req.approve_now.unwrap_or(false);
+
+        let mut win_target: Option<(String, String, String)> = None;
+        let mut lose_target: Option<(String, String, String)> = None;
+        let mut match_code = String::new();
+
+        if let Some(m) = guard.matches.iter_mut().find(|x| x.id == id) {
+            m.score_a = req.score_a;
+            m.score_b = req.score_b;
+            m.updated_by = Some(actor.clone());
+            match_code = m.code.clone();
+
+            if let Some(st) = req.status {
+                m.status = st;
+            } else if approve {
+                m.status = "COMPLETED".to_string();
+                let winner = if req.score_a >= req.score_b {
+                    m.team_a_id.clone()
+                } else {
+                    m.team_b_id.clone()
+                };
+                let loser = if winner == m.team_a_id {
+                    m.team_b_id.clone()
+                } else {
+                    m.team_a_id.clone()
+                };
+                m.winner_id = winner.clone();
+
+                if let (Some(w_id), Some(next_id), Some(slot)) =
+                    (winner, m.next_win_match_id.clone(), m.next_win_slot.clone())
+                {
+                    win_target = Some((next_id, slot, w_id));
+                }
+                if let (Some(l_id), Some(next_id), Some(slot)) =
+                    (loser, m.next_lose_match_id.clone(), m.next_lose_slot.clone())
+                {
+                    lose_target = Some((next_id, slot, l_id));
+                }
+            } else {
+                m.status = "PENDING_APPROVAL".to_string();
+            }
+        }
+
+        if let Some((next_id, slot, w_id)) = win_target {
+            if let Some(nm) = guard.matches.iter_mut().find(|x| x.id == next_id) {
+                if slot == "A" { nm.team_a_id = Some(w_id.clone()); } else { nm.team_b_id = Some(w_id.clone()); }
+            }
+            if let Some(t) = guard.teams.iter_mut().find(|t| t.id == w_id) {
+                t.wins += 1;
+                t.points += 3;
+            }
+        }
+        if let Some((next_id, slot, l_id)) = lose_target {
+            if let Some(nm) = guard.matches.iter_mut().find(|x| x.id == next_id) {
+                if slot == "A" { nm.team_a_id = Some(l_id.clone()); } else { nm.team_b_id = Some(l_id.clone()); }
+            }
+            if let Some(t) = guard.teams.iter_mut().find(|t| t.id == l_id) {
+                t.losses += 1;
+            }
+        }
+
+        push_audit(
+            &mut guard,
+            &actor,
+            RoleTier::Producer,
+            if approve { "CHỐT TỈ SỐ & ĐẨY CÂY" } else { "CẬP NHẬT TỈ SỐ" },
+            &match_code,
+            &format!("Tỉ số {} - {}", req.score_a, req.score_b),
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PenaltyReq {
+    team_id: String,
+    rule_id: String,
+    actor_name: String,
+}
+
+async fn apply_penalty(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<PenaltyReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        let rule = guard.penalty_rules.iter().find(|r| r.id == req.rule_id).cloned();
+        if let Some(r) = rule {
+            let mut log_info = None;
+            if let Some(t) = guard.teams.iter_mut().find(|t| t.id == req.team_id) {
+                t.penalty_total = (t.penalty_total + r.amount).min(t.deposit_paid);
+                t.deposit_status = "PARTIAL_DEDUCTED".to_string();
+                log_info = Some((t.code.clone(), format!("[{}] {}", t.short_tag, t.name)));
+            }
+            if let Some((code, name)) = log_info {
+                guard.deposit_logs.insert(
+                    0,
+                    DepositLog {
+                        id: format!("dl-{}", chrono::Utc::now().timestamp_millis()),
+                        team_id: req.team_id,
+                        team_code: code,
+                        team_name: name.clone(),
+                        log_type: "PENALTY".to_string(),
+                        amount: -r.amount,
+                        reason: r.title.clone(),
+                        created_by: req.actor_name.clone(),
+                        created_at: chrono::Local::now().format("%H:%M").to_string(),
+                    },
+                );
+                push_audit(
+                    &mut guard,
+                    &req.actor_name,
+                    RoleTier::Producer,
+                    "XỬ PHẠT TRỪ CỌC",
+                    &name,
+                    &format!("-{}đ · {}", r.amount, r.title),
+                    None,
+                );
+            }
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RefundReq {
+    team_id: String,
+    actor_name: String,
+}
+
+async fn mark_refunded(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<RefundReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        let mut info = None;
+        if let Some(t) = guard.teams.iter_mut().find(|t| t.id == req.team_id) {
+            let net = (t.deposit_paid - t.penalty_total).max(0);
+            t.deposit_status = "REFUNDED".to_string();
+            info = Some((t.code.clone(), format!("[{}] {}", t.short_tag, t.name), net));
+        }
+        if let Some((code, name, net)) = info {
+            guard.deposit_logs.insert(
+                0,
+                DepositLog {
+                    id: format!("dl-{}", chrono::Utc::now().timestamp_millis()),
+                    team_id: req.team_id,
+                    team_code: code,
+                    team_name: name.clone(),
+                    log_type: "REFUND".to_string(),
+                    amount: net,
+                    reason: "Hoàn cọc quyết toán cuối giải".to_string(),
+                    created_by: req.actor_name.clone(),
+                    created_at: chrono::Local::now().format("%H:%M").to_string(),
+                },
+            );
+            push_audit(
+                &mut guard,
+                &req.actor_name,
+                RoleTier::Admin,
+                "QUYẾT TOÁN HOÀN CỌC",
+                &name,
+                &format!("Hoàn {}đ", net),
+                None,
+            );
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+async fn export_deposits_csv(State(shared): State<Arc<SharedServerState>>) -> impl IntoResponse {
+    let guard = shared.app.read().unwrap();
+    let mut csv = String::from("\u{FEFF}Ma,Doi_Tuyen,Khoa_Lop,Bang,Coc_Da_Dong,Tien_Phat,Thuc_Hoan,Trang_Thai,IP_CheckIn\n");
+    for t in &guard.teams {
+        let net = (t.deposit_paid - t.penalty_total).max(0);
+        csv.push_str(&format!(
+            "{},\"{}\",\"{}\",{},{},{},{},{},{}\n",
+            t.code,
+            t.name,
+            t.faculty,
+            t.group,
+            t.deposit_paid,
+            t.penalty_total,
+            net,
+            t.deposit_status,
+            t.checked_in_ip.as_deref().unwrap_or("")
+        ));
+    }
+    (
+        [
+            ("Content-Type", "text/csv; charset=utf-8"),
+            ("Content-Disposition", "attachment; filename=\"Quyet_Toan_Coc_PEC.csv\""),
+        ],
+        csv,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DisputeCreateReq {
+    match_id: String,
+    team_name: String,
+    category: String,
+    description: String,
+    reported_by: String,
+}
+
+async fn create_dispute(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<DisputeCreateReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        let m_code = guard
+            .matches
+            .iter()
+            .find(|m| m.id == req.match_id)
+            .map(|m| m.code.clone())
+            .unwrap_or_else(|| "N/A".to_string());
+        guard.disputes.insert(
+            0,
+            Dispute {
+                id: format!("disp-{}", chrono::Utc::now().timestamp_millis()),
+                match_id: req.match_id,
+                match_code: m_code,
+                team_name: req.team_name,
+                category: req.category,
+                description: req.description,
+                status: "OPEN".to_string(),
+                reported_by: req.reported_by,
+                reported_at: chrono::Local::now().format("%H:%M").to_string(),
+                resolution: None,
+                resolved_by: None,
+            },
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DisputeResolveReq {
+    resolution: String,
+    resolved_by: String,
+}
+
+async fn resolve_dispute(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+    Json(req): Json<DisputeResolveReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        if let Some(d) = guard.disputes.iter_mut().find(|x| x.id == id) {
+            d.status = "RESOLVED".to_string();
+            d.resolution = Some(req.resolution);
+            d.resolved_by = Some(req.resolved_by);
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+async fn update_led(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(led): Json<LedConfig>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.led = led;
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+async fn create_task(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(mut task): Json<OpsTask>,
+) -> Json<Value> {
+    task.id = format!("t-{}", chrono::Utc::now().timestamp_millis());
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.tasks.insert(0, task);
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct TaskStatusReq {
+    status: String,
+}
+
+async fn update_task(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+    Json(req): Json<TaskStatusReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        if let Some(t) = guard.tasks.iter_mut().find(|x| x.id == id) {
+            t.status = req.status;
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+async fn delete_task(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.tasks.retain(|x| x.id != id);
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+async fn manual_backup(State(shared): State<Arc<SharedServerState>>) -> Json<Value> {
+    let stamp = create_sqlite_backup(&shared.db_path);
+    if let Some(ref s) = stamp {
+        let mut guard = shared.app.write().unwrap();
+        guard.last_backup_at = Some(s.clone());
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": stamp.is_some(), "lastBackupAt": stamp }))
+}
+
+/* ==================== DISCIPLINE SWITCHER (LIEN_QUAN / VALORANT / TFT) ==================== */
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SwitchDisciplineReq {
+    discipline: String,
+    tournament_name: Option<String>,
+}
+
+async fn switch_discipline(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<SwitchDisciplineReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        let d = req.discipline.to_uppercase();
+        guard.config.discipline = d.clone();
+        match d.as_str() {
+            "VALORANT" => {
+                guard.config.name = req
+                    .tournament_name
+                    .unwrap_or_else(|| "PEC VALORANT CUP".to_string());
+                guard.config.main_players = 5;
+                guard.config.sub_players = 2;
+                guard.config.format = "DE".to_string();
+                guard.config.default_bo = 3;
+                guard.meta_stats = vec![
+                    MetaStat { name: "Jett".into(), role: "Duelist".into(), picks: 16, bans: 0, win_rate: 58.2 },
+                    MetaStat { name: "Omen".into(), role: "Controller".into(), picks: 18, bans: 0, win_rate: 61.5 },
+                    MetaStat { name: "Sova".into(), role: "Initiator".into(), picks: 14, bans: 0, win_rate: 55.0 },
+                    MetaStat { name: "Cypher".into(), role: "Sentinel".into(), picks: 13, bans: 0, win_rate: 59.4 },
+                ];
+            }
+            "TFT" => {
+                guard.config.name = req
+                    .tournament_name
+                    .unwrap_or_else(|| "PEC TFT OPEN".to_string());
+                guard.config.main_players = 1;
+                guard.config.sub_players = 0;
+                guard.config.format = "LOBBY_8_CHECKMATE".to_string();
+                guard.config.default_bo = 1;
+                guard.meta_stats = vec![
+                    MetaStat { name: "Học Viện".into(), role: "Tộc/Hệ".into(), picks: 21, bans: 0, win_rate: 64.0 },
+                    MetaStat { name: "Chinh Phục".into(), role: "Tộc/Hệ".into(), picks: 18, bans: 0, win_rate: 58.5 },
+                    MetaStat { name: "Phù Thủy".into(), role: "Tộc/Hệ".into(), picks: 15, bans: 0, win_rate: 52.0 },
+                ];
+            }
+            _ => {
+                guard.config.name = req
+                    .tournament_name
+                    .unwrap_or_else(|| "LIÊN QUÂN SINH VIÊN".to_string());
+                guard.config.main_players = 5;
+                guard.config.sub_players = 2;
+                guard.config.format = "DE".to_string();
+                guard.config.default_bo = 3;
+            }
+        }
+        let cfg_name = guard.config.name.clone();
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Admin,
+            "CHUYỂN BỘ MÔN GIẢI ĐẤU",
+            &d,
+            &format!("Chuyển chế độ giải sang {} ({})", d, cfg_name),
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+/* ==================== VALORANT MAP VETO ==================== */
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VetoInitReq {
+    match_code: String,
+    best_of: u32,
+    team_a_name: String,
+    team_b_name: String,
+}
+
+async fn valorant_veto_init(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<VetoInitReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.valorant_veto = create_default_valorant_veto(
+            &req.match_code,
+            req.best_of,
+            &req.team_a_name,
+            &req.team_b_name,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VetoActionReq {
+    map_name: String,
+    action: String, // BAN | PICK | DECIDER | SET_SIDE
+    side_pick: Option<String>, // ATTACK | DEFENSE
+}
+
+async fn valorant_veto_action(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<VetoActionReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        let veto = &mut guard.valorant_veto;
+        let actor = if veto.current_turn == "A" {
+            veto.team_a_name.clone()
+        } else {
+            veto.team_b_name.clone()
+        };
+
+        if let Some(m) = veto.maps.iter_mut().find(|x| x.name == req.map_name) {
+            if req.action == "SET_SIDE" {
+                m.side_pick = req.side_pick;
+            } else {
+                veto.step_count += 1;
+                m.order = Some(veto.step_count);
+                m.acted_by = Some(actor);
+                m.status = match req.action.as_str() {
+                    "BAN" => "BANNED".to_string(),
+                    "PICK" => "PICKED".to_string(),
+                    _ => "DECIDER".to_string(),
+                };
+                if let Some(sp) = req.side_pick {
+                    m.side_pick = Some(sp);
+                }
+                veto.current_turn = if veto.current_turn == "A" {
+                    "B".to_string()
+                } else {
+                    "A".to_string()
+                };
+            }
+        }
+
+        // Auto-mark last remaining map as DECIDER if only 1 AVAILABLE map remains
+        let avail_count = veto.maps.iter().filter(|m| m.status == "AVAILABLE").count();
+        if avail_count == 1 {
+            if let Some(last) = veto.maps.iter_mut().find(|m| m.status == "AVAILABLE") {
+                veto.step_count += 1;
+                last.status = "DECIDER".to_string();
+                last.order = Some(veto.step_count);
+                last.acted_by = Some("DECIDER".to_string());
+            }
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+/* ==================== TFT RIOT ESPORTS SCORING, RESEED & CHECKMATE ==================== */
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TftSubmitLobbyReq {
+    lobby_id: String,
+    placements: HashMap<String, u32>, // player_id -> rank 1..=8
+}
+
+async fn tft_submit_lobby(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<TftSubmitLobbyReq>,
+) -> Json<Value> {
+    // Validate unique ranks 1..=8
+    let mut used = std::collections::HashSet::new();
+    for (&_, &rank) in &req.placements {
+        if !(1..=8).contains(&rank) || !used.insert(rank) {
+            return Json(json!({
+                "ok": false,
+                "message": "Mỗi tuyển thủ trong Lobby phải có thứ hạng duy nhất từ 1 đến 8!"
+            }));
+        }
+    }
+
+    {
+        let mut guard = shared.app.write().unwrap();
+        let cm_enabled = guard.tft.checkmate_enabled;
+        let cm_threshold = guard.tft.checkmate_threshold;
+
+        if let Some(lobby) = guard.tft.lobbies.iter_mut().find(|l| l.id == req.lobby_id) {
+            if lobby.submitted {
+                return Json(json!({
+                    "ok": false,
+                    "message": "Lobby này đã chốt điểm rồi. Hãy bấm 'Xếp lại Lobby (Reseed)' cho ván tiếp theo."
+                }));
+            }
+            lobby.submitted = true;
+            lobby.placements = req.placements.clone();
+        }
+
+        for (pid, rank) in req.placements {
+            let pts = 9u32.saturating_sub(rank); // 1st=8, 2nd=7, ..., 8th=1
+            if let Some(p) = guard.tft.players.iter_mut().find(|x| x.id == pid) {
+                let was_checkmate = cm_enabled && p.total_points >= cm_threshold;
+                p.total_points += pts;
+                p.placements.push(rank);
+                if rank == 1 {
+                    p.top1_count += 1;
+                    if was_checkmate {
+                        p.is_champion = true;
+                    }
+                }
+                if rank <= 4 {
+                    p.top4_count += 1;
+                }
+                if cm_enabled && p.total_points >= cm_threshold {
+                    p.checkmate_eligible = true;
+                }
+            }
+        }
+
+        // Sort players by Champion -> Total Points -> Top 1 -> Top 4
+        guard.tft.players.sort_by(|a, b| {
+            b.is_champion
+                .cmp(&a.is_champion)
+                .then(b.total_points.cmp(&a.total_points))
+                .then(b.top1_count.cmp(&a.top1_count))
+                .then(b.top4_count.cmp(&a.top4_count))
+        });
+
+        push_audit(
+            &mut guard,
+            "BTC",
+            RoleTier::Producer,
+            "CHỐT ĐIỂM LOBBY TFT",
+            &req.lobby_id,
+            "Đã cộng điểm hạng 1→8 (8-7-6-5-4-3-2-1) và cập nhật BXH TFT.",
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "message": "Đã chốt điểm Lobby TFT thành công!" }))
+}
+
+async fn tft_reseed_lobbies(State(shared): State<Arc<SharedServerState>>) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        let next_round = guard.tft.current_round + 1;
+        guard.tft.current_round = next_round;
+
+        // Sort players by standings before Snake Draft reseeding
+        guard.tft.players.sort_by(|a, b| {
+            b.total_points
+                .cmp(&a.total_points)
+                .then(b.top1_count.cmp(&a.top1_count))
+                .then(b.top4_count.cmp(&a.top4_count))
+        });
+
+        let lobby_count = ((guard.tft.players.len() + 7) / 8).max(1);
+        let mut buckets: Vec<Vec<String>> = vec![Vec::new(); lobby_count];
+        for (idx, p) in guard.tft.players.iter().enumerate() {
+            let row = idx / lobby_count;
+            let col = if row % 2 == 0 {
+                idx % lobby_count
+            } else {
+                lobby_count - 1 - (idx % lobby_count)
+            };
+            buckets[col].push(p.id.clone());
+        }
+
+        guard.tft.lobbies = buckets
+            .into_iter()
+            .enumerate()
+            .map(|(i, pids)| {
+                let letter = (b'A' + i as u8) as char;
+                TftLobby {
+                    id: format!("tft-r{}-lobby-{}", next_round, letter.to_ascii_lowercase()),
+                    name: format!("Ván {} · Lobby {}", next_round, letter),
+                    round: next_round,
+                    player_ids: pids,
+                    submitted: false,
+                    placements: HashMap::new(),
+                }
+            })
+            .collect();
+
+        push_audit(
+            &mut guard,
+            "BTC",
+            RoleTier::Producer,
+            "RESEED LOBBY TFT",
+            &format!("Ván {}", next_round),
+            "Tự động xếp lại Lobby 8 người theo Snake Draft từ tổng điểm hiện tại.",
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TftConfigReq {
+    checkmate_enabled: Option<bool>,
+    checkmate_threshold: Option<u32>,
+    reset_all: Option<bool>,
+}
+
+async fn tft_config_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<TftConfigReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        if req.reset_all.unwrap_or(false) {
+            guard.tft = create_default_tft_state();
+        } else {
+            if let Some(en) = req.checkmate_enabled {
+                guard.tft.checkmate_enabled = en;
+                let th = guard.tft.checkmate_threshold;
+                for p in &mut guard.tft.players {
+                    p.checkmate_eligible = en && p.total_points >= th;
+                }
+            }
+            if let Some(th) = req.checkmate_threshold {
+                guard.tft.checkmate_threshold = th;
+            }
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+/* ==================== GOOGLE FORM FACTORY (APPS SCRIPT WEB APP) ==================== */
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoogleFormConfigReq {
+    webhook_url: String,
+    faculties: Option<Vec<String>>,
+}
+
+async fn save_google_form_config(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<GoogleFormConfigReq>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.google_form.webhook_url = req.webhook_url.trim().to_string();
+        if let Some(facs) = req.faculties {
+            guard.google_form.faculties = facs;
+        }
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "message": "Đã lưu cấu hình Google Form Factory!" }))
+}
+
+async fn create_google_form_via_factory(
+    State(shared): State<Arc<SharedServerState>>,
+) -> Json<Value> {
+    let (webhook_url, payload) = {
+        let guard = shared.app.read().unwrap();
+        let url = guard.google_form.webhook_url.trim().to_string();
+        let body = json!({
+            "tournamentName": guard.config.name,
+            "discipline": guard.config.discipline,
+            "mainPlayers": guard.config.main_players,
+            "subPlayers": guard.config.sub_players,
+            "depositPerTeam": guard.config.deposit_per_team,
+            "faculties": guard.google_form.faculties,
+        });
+        (url, body)
+    };
+
+    if webhook_url.is_empty() || !webhook_url.starts_with("https://script.google.com/") {
+        return Json(json!({
+            "ok": false,
+            "message": "Chưa cấu hình Link Apps Script Web App hợp lệ (bắt đầu bằng https://script.google.com/...)."
+        }));
+    }
+
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(25))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return Json(json!({ "ok": false, "message": format!("Lỗi HTTP client: {}", e) })),
+    };
+
+    let resp = match client.post(&webhook_url).json(&payload).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return Json(json!({
+                "ok": false,
+                "message": format!("Không kết nối được tới Google Apps Script: {}", e)
+            }))
+        }
+    };
+
+    let text = resp.text().await.unwrap_or_default();
+    let parsed: Result<Value, _> = serde_json::from_str(&text);
+    match parsed {
+        Ok(v) if v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false) => {
+            let form_url = v.get("formUrl").and_then(|x| x.as_str()).map(|s| s.to_string());
+            let edit_url = v.get("editUrl").and_then(|x| x.as_str()).map(|s| s.to_string());
+            let sheet_csv_url = v
+                .get("sheetCsvUrl")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string());
+            let stamp = chrono::Local::now().format("%H:%M %d/%m/%Y").to_string();
+
+            {
+                let mut guard = shared.app.write().unwrap();
+                guard.google_form.last_form_url = form_url.clone();
+                guard.google_form.last_edit_url = edit_url.clone();
+                guard.google_form.last_sheet_csv_url = sheet_csv_url.clone();
+                guard.google_form.last_created_at = Some(stamp.clone());
+                let tname = guard.config.name.clone();
+                push_audit(
+                    &mut guard,
+                    "BTC",
+                    RoleTier::Admin,
+                    "TẠO GOOGLE FORM TỰ ĐỘNG",
+                    &tname,
+                    "Tạo Google Form chuẩn + liên kết Google Sheet CSV tự động thành công.",
+                    None,
+                );
+            }
+            shared.persist_and_broadcast();
+            Json(json!({
+                "ok": true,
+                "formUrl": form_url,
+                "editUrl": edit_url,
+                "sheetCsvUrl": sheet_csv_url,
+                "message": "Đã tạo Google Form chuẩn & liên kết Google Sheet tự động thành công!"
+            }))
+        }
+        _ => Json(json!({
+            "ok": false,
+            "message": "Google Apps Script trả về dữ liệu không hợp lệ. Hãy chắc chắn bạn đã Deploy Web App với quyền truy cập 'Anyone' (Bất kỳ ai)."
+        })),
+    }
+}
+
+/* ==================== WEBSOCKET REALTIME ==================== */
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    State(shared): State<Arc<SharedServerState>>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_ws(socket, shared))
+}
+
+async fn handle_ws(socket: WebSocket, shared: Arc<SharedServerState>) {
+    let (mut sender, mut receiver) = socket.split();
+    let mut rx = shared.tx.subscribe();
+
+    // Send initial snapshot immediately (PublicAppState strips password hashes!)
+    let initial_json = shared
+        .app
+        .read()
+        .ok()
+        .and_then(|guard| serde_json::to_string(&PublicAppState::from(&*guard)).ok());
+    if let Some(json_str) = initial_json {
+        let _ = sender.send(Message::Text(json_str.into())).await;
+    }
+
+    let send_task = tokio::spawn(async move {
+        while let Ok(msg) = rx.recv().await {
+            if sender.send(Message::Text(msg.into())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    while let Some(Ok(_)) = receiver.next().await {}
+    send_task.abort();
+}
+
+pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -> Router {
+    let api = Router::new()
+        .route("/api/state", get(get_state))
+        .route("/api/auth/login", post(login_handler))
+        .route("/api/auth/me", get(session_me))
+        .route("/api/auth/logout", post(logout_handler))
+        .route("/api/auth/forgot", post(forgot_password_handler))
+        .route("/api/auth/recovery/{id}/reset", post(resolve_recovery_handler))
+        .route("/api/network/refresh", post(refresh_network))
+        .route("/api/network/whitelist", post(update_whitelist))
+        .route("/api/network/tunnel", post(toggle_tunnel))
+        .route("/api/accounts", post(create_account))
+        .route("/api/accounts/{id}", put(update_account).delete(delete_account))
+        .route("/api/tournament/setup", post(setup_tournament))
+        .route("/api/tournament/switch-discipline", post(switch_discipline))
+        .route("/api/google-form/config", post(save_google_form_config))
+        .route("/api/google-form/create", post(create_google_form_via_factory))
+        .route("/api/import", post(import_teams_handler))
+        .route("/api/draw/smart", post(smart_draw_handler))
+        .route("/api/draw/assign", post(manual_assign_group))
+        .route("/api/valorant/veto/init", post(valorant_veto_init))
+        .route("/api/valorant/veto/action", post(valorant_veto_action))
+        .route("/api/tft/submit-lobby", post(tft_submit_lobby))
+        .route("/api/tft/reseed", post(tft_reseed_lobbies))
+        .route("/api/tft/config", post(tft_config_handler))
+        .route("/api/checkin/lookup", get(qr_checkin_lookup))
+        .route("/api/checkin/confirm", post(qr_checkin_confirm))
+        .route("/api/seats/{id}", post(update_seat))
+        .route("/api/matches/{id}/score", post(update_match_score))
+        .route("/api/deposits/penalty", post(apply_penalty))
+        .route("/api/deposits/refund", post(mark_refunded))
+        .route("/api/export/deposits.csv", get(export_deposits_csv))
+        .route("/api/disputes", post(create_dispute))
+        .route("/api/disputes/{id}/resolve", post(resolve_dispute))
+        .route("/api/led", post(update_led))
+        .route("/api/tasks", post(create_task))
+        .route("/api/tasks/{id}", put(update_task).delete(delete_task))
+        .route("/api/backup", post(manual_backup))
+        .route("/ws", get(ws_handler))
+        .with_state(shared)
+        .layer(CorsLayer::permissive());
+
+    if let Some(dir) = dist_dir {
+        if dir.exists() {
+            let index_file = dir.join("index.html");
+            return api
+                .route_service("/checkin", ServeFile::new(index_file.clone()))
+                .route_service("/led", ServeFile::new(index_file.clone()))
+                .route_service("/live-draw", ServeFile::new(index_file.clone()))
+                .route_service("/obs/bracket", ServeFile::new(index_file.clone()))
+                .route_service("/obs/scoreboard", ServeFile::new(index_file.clone()))
+                .route_service("/obs/next", ServeFile::new(index_file.clone()))
+                .route_service("/obs/veto", ServeFile::new(index_file.clone()))
+                .route_service("/obs/tft", ServeFile::new(index_file.clone()))
+                .fallback_service(
+                    ServeDir::new(dir).fallback(ServeFile::new(index_file)),
+                );
+        }
+    }
+    api
+}
