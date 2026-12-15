@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Shield,
@@ -19,7 +19,7 @@ import {
   Check,
 } from "lucide-react";
 import { Account, AppState, RoleTier, TIER_STYLE, canDo } from "../types";
-import { apiDelete, apiPost, apiPut, getApiBase, getPublicOrigin } from "../api";
+import { apiDelete, apiGet, apiPost, apiPut, getApiBase, getPublicOrigin } from "../api";
 import { useExternalLink } from "./ExternalLinkGuard";
 
 interface Props {
@@ -392,22 +392,102 @@ export function AdminRbacView({ state, user }: Props) {
   const [tier, setTier] = useState<RoleTier>("LEADER");
   const [department, setDepartment] = useState("COMPETITION");
   const [issuedPwBanner, setIssuedPwBanner] = useState<string | null>(null);
+  const [dbSyncBusy, setDbSyncBusy] = useState(false);
+  const [dbSyncInfo, setDbSyncInfo] = useState<{
+    storage: string;
+    tursoStatus: string;
+    ok: boolean;
+    message?: string;
+  } | null>(null);
+
+  const refreshDbHealth = async () => {
+    try {
+      const h = await apiGet<{ ok: boolean; storage?: string; tursoStatus?: string }>("/api/health");
+      const ts = h.tursoStatus || "UNKNOWN";
+      const ok =
+        ts.startsWith("SAVED_OK") ||
+        ts.startsWith("LOADED_OK") ||
+        ts === "LOCAL_SQLITE_ONLY";
+      setDbSyncInfo((prev) => ({
+        storage: h.storage || "SQLITE_LOCAL",
+        tursoStatus: ts,
+        ok,
+        message: prev?.message,
+      }));
+    } catch {
+      setDbSyncInfo({
+        storage: "OFFLINE",
+        tursoStatus: "Không thể kết nối máy chủ kiểm tra Database",
+        ok: false,
+      });
+    }
+  };
+
+  useEffect(() => {
+    refreshDbHealth();
+  }, [state.accounts.length]);
+
+  const applySyncResult = (res: {
+    storage?: string;
+    tursoStatus?: string;
+    syncedOk?: boolean;
+    message?: string;
+  }) => {
+    if (res.tursoStatus || res.message) {
+      setDbSyncInfo({
+        storage: res.storage || "TURSO_CLOUD_AND_SQLITE",
+        tursoStatus: res.tursoStatus || "SAVED_OK",
+        ok: res.syncedOk !== false,
+        message: res.message,
+      });
+    } else {
+      refreshDbHealth();
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !username.trim()) return;
-    await apiPost("/api/accounts", {
-      name,
-      username,
-      pin,
-      title: title || `Thành viên ${tier}`,
-      tier,
-      department,
-      assignedGroups: ["A", "B", "C", "D"],
-    });
-    setName("");
-    setUsername("");
-    setTitle("");
+    setDbSyncBusy(true);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        storage?: string;
+        tursoStatus?: string;
+        syncedOk?: boolean;
+        message?: string;
+      }>("/api/accounts", {
+        name,
+        username,
+        pin,
+        title: title || `Thành viên ${tier}`,
+        tier,
+        department,
+        assignedGroups: ["A", "B", "C", "D"],
+      });
+      applySyncResult(res);
+      setName("");
+      setUsername("");
+      setTitle("");
+    } finally {
+      setDbSyncBusy(false);
+    }
+  };
+
+  const handleManualBackup = async () => {
+    setDbSyncBusy(true);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        storage?: string;
+        tursoStatus?: string;
+        syncedOk?: boolean;
+        message?: string;
+      }>("/api/backup");
+      applySyncResult(res);
+    } finally {
+      setDbSyncBusy(false);
+    }
   };
 
   return (
@@ -425,12 +505,12 @@ export function AdminRbacView({ state, user }: Props) {
 
         <div className="flex flex-wrap items-center gap-2">
           <button
-            disabled={!canAdmin}
-            onClick={() => apiPost("/api/backup")}
+            disabled={!canAdmin || dbSyncBusy}
+            onClick={handleManualBackup}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-bold disabled:opacity-40"
           >
             <Database className="w-4 h-4" />
-            Sao lưu SQLite {state.lastBackupAt ? `(${state.lastBackupAt})` : ""}
+            {dbSyncBusy ? "Đang đồng bộ Database..." : `Đồng bộ & Sao lưu DB ${state.lastBackupAt ? `(${state.lastBackupAt})` : ""}`}
           </button>
 
           <button
@@ -483,6 +563,47 @@ export function AdminRbacView({ state, user }: Props) {
           </label>
         </div>
       </div>
+
+      {/* Live Database & Account Persistence Verification Banner */}
+      {dbSyncInfo && (
+        <div
+          className={`rounded-2xl p-4 border flex flex-wrap items-center justify-between gap-3 ${
+            dbSyncInfo.ok
+              ? "bg-emerald-500/12 border-emerald-400/45 text-emerald-100"
+              : "bg-rose-500/15 border-rose-400/50 text-rose-100"
+          }`}
+        >
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono font-bold">
+              <Database className="w-4 h-4 shrink-0" />
+              <span>
+                {dbSyncInfo.ok
+                  ? dbSyncInfo.storage === "TURSO_CLOUD_AND_SQLITE"
+                    ? "✓ ĐÃ ĐỒNG BỘ VĨNH VIỄN LÊN TURSO CLOUD + SQLITE"
+                    : "✓ ĐÃ LƯU VÀO SQLITE CỤC BỘ (CHẾ ĐỘ LAN)"
+                  : "⚠ CẢNH BÁO ĐỒNG BỘ DATABASE"}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-black/30 text-[11px]">
+                {dbSyncInfo.tursoStatus}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-black/30 text-[11px] text-amber-300">
+                {state.accounts.length} tài khoản được bảo vệ
+              </span>
+            </div>
+            {dbSyncInfo.message && (
+              <div className="text-xs text-white/90">{dbSyncInfo.message}</div>
+            )}
+          </div>
+          <button
+            onClick={handleManualBackup}
+            disabled={!canAdmin || dbSyncBusy}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white disabled:opacity-40"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${dbSyncBusy ? "animate-spin" : ""}`} />
+            Kiểm tra & Lưu lại ngay
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         {/* Create Account Form (Admin only) */}
@@ -545,10 +666,10 @@ export function AdminRbacView({ state, user }: Props) {
           </div>
           <button
             type="submit"
-            disabled={!canAdmin}
+            disabled={!canAdmin || dbSyncBusy}
             className="w-full py-2.5 rounded-xl bg-veloce-blue hover:bg-veloce-cyan text-white font-bold text-sm disabled:opacity-40"
           >
-            Tạo tài khoản & Lưu SQLite
+            {dbSyncBusy ? "Đang lưu lên Database..." : "Tạo tài khoản & Lưu lên Database"}
           </button>
           {!canAdmin && (
             <p className="text-[11px] text-amber-300">
@@ -587,14 +708,42 @@ export function AdminRbacView({ state, user }: Props) {
                 {canAdmin && acc.id !== "acc-admin" && (
                   <div className="flex items-center gap-1.5">
                     <button
-                      onClick={() => apiPut(`/api/accounts/${acc.id}`, { active: !acc.active })}
-                      className="px-2.5 py-1 rounded-lg bg-white/10 text-xs text-veloce-silver hover:text-white"
+                      disabled={dbSyncBusy}
+                      onClick={async () => {
+                        setDbSyncBusy(true);
+                        try {
+                          const res = await apiPut<{
+                            storage?: string;
+                            tursoStatus?: string;
+                            syncedOk?: boolean;
+                            message?: string;
+                          }>(`/api/accounts/${acc.id}`, { active: !acc.active });
+                          applySyncResult(res);
+                        } finally {
+                          setDbSyncBusy(false);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white/10 text-xs text-veloce-silver hover:text-white disabled:opacity-40"
                     >
                       {acc.active ? "Khóa" : "Mở khóa"}
                     </button>
                     <button
-                      onClick={() => apiDelete(`/api/accounts/${acc.id}`)}
-                      className="p-1.5 rounded-lg bg-rose-500/20 text-rose-300 hover:bg-rose-500/35"
+                      disabled={dbSyncBusy}
+                      onClick={async () => {
+                        setDbSyncBusy(true);
+                        try {
+                          const res = await apiDelete<{
+                            storage?: string;
+                            tursoStatus?: string;
+                            syncedOk?: boolean;
+                            message?: string;
+                          }>(`/api/accounts/${acc.id}`);
+                          applySyncResult(res);
+                        } finally {
+                          setDbSyncBusy(false);
+                        }
+                      }}
+                      className="p-1.5 rounded-lg bg-rose-500/20 text-rose-300 hover:bg-rose-500/35 disabled:opacity-40"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

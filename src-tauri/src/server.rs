@@ -59,6 +59,31 @@ impl SharedServerState {
             }
         }
     }
+
+    /// Persist to SQLite AND await Turso Cloud write before replying (used for accounts & manual backups)
+    pub async fn persist_and_broadcast_await(&self) -> (String, usize) {
+        let (full_json_opt, accounts_count) = {
+            if let Ok(guard) = self.app.read() {
+                save_state(&self.db_path, &guard);
+                let public_state = PublicAppState::from(&*guard);
+                if let Ok(payload) = serde_json::to_string(&public_state) {
+                    let _ = self.tx.send(payload);
+                }
+                let fj = if is_turso_configured() {
+                    serde_json::to_string(&*guard).ok()
+                } else {
+                    None
+                };
+                (fj, guard.accounts.len())
+            } else {
+                (None, 0)
+            }
+        };
+        if let Some(full_json) = full_json_opt {
+            turso_save_state(full_json).await;
+        }
+        (get_turso_status(), accounts_count)
+    }
 }
 
 fn extract_real_ip(headers: &HeaderMap, addr: SocketAddr) -> String {
@@ -569,8 +594,25 @@ async fn create_account(
         );
         guard.accounts.push(acc);
     }
-    shared.persist_and_broadcast();
-    Json(json!({ "ok": true, "account": safe }))
+    let (turso_status, accounts_count) = shared.persist_and_broadcast_await().await;
+    let synced_ok = turso_status.starts_with("SAVED_OK") || turso_status == "LOCAL_SQLITE_ONLY";
+    Json(json!({
+        "ok": true,
+        "account": safe,
+        "storage": if is_turso_configured() { "TURSO_CLOUD_AND_SQLITE" } else { "SQLITE_LOCAL" },
+        "tursoStatus": turso_status,
+        "accountsCount": accounts_count,
+        "syncedOk": synced_ok,
+        "message": if is_turso_configured() {
+            if synced_ok {
+                format!("Đã tạo tài khoản @{} và sao lưu vĩnh viễn lên Turso Cloud ({}) — Tổng {} tài khoản.", safe.username, turso_status, accounts_count)
+            } else {
+                format!("Đã tạo @{} trên RAM/SQLite nhưng đồng bộ Turso Cloud gặp lỗi: {}", safe.username, turso_status)
+            }
+        } else {
+            format!("Đã tạo tài khoản @{} và lưu vào SQLite cục bộ — Tổng {} tài khoản.", safe.username, accounts_count)
+        }
+    }))
 }
 
 #[derive(Deserialize)]
@@ -600,8 +642,20 @@ async fn update_account(
             if let Some(title) = req.title { a.title = title; }
         }
     }
-    shared.persist_and_broadcast();
-    Json(json!({ "ok": true }))
+    let (turso_status, accounts_count) = shared.persist_and_broadcast_await().await;
+    let synced_ok = turso_status.starts_with("SAVED_OK") || turso_status == "LOCAL_SQLITE_ONLY";
+    Json(json!({
+        "ok": true,
+        "storage": if is_turso_configured() { "TURSO_CLOUD_AND_SQLITE" } else { "SQLITE_LOCAL" },
+        "tursoStatus": turso_status,
+        "accountsCount": accounts_count,
+        "syncedOk": synced_ok,
+        "message": if is_turso_configured() {
+            format!("Đã cập nhật tài khoản và đồng bộ Turso Cloud ({}) — Tổng {} tài khoản.", turso_status, accounts_count)
+        } else {
+            format!("Đã cập nhật tài khoản và lưu vào SQLite cục bộ — Tổng {} tài khoản.", accounts_count)
+        }
+    }))
 }
 
 async fn delete_account(
@@ -614,8 +668,20 @@ async fn delete_account(
             guard.accounts.retain(|x| x.id != id);
         }
     }
-    shared.persist_and_broadcast();
-    Json(json!({ "ok": true }))
+    let (turso_status, accounts_count) = shared.persist_and_broadcast_await().await;
+    let synced_ok = turso_status.starts_with("SAVED_OK") || turso_status == "LOCAL_SQLITE_ONLY";
+    Json(json!({
+        "ok": true,
+        "storage": if is_turso_configured() { "TURSO_CLOUD_AND_SQLITE" } else { "SQLITE_LOCAL" },
+        "tursoStatus": turso_status,
+        "accountsCount": accounts_count,
+        "syncedOk": synced_ok,
+        "message": if is_turso_configured() {
+            format!("Đã xóa tài khoản và đồng bộ Turso Cloud ({}) — Còn {} tài khoản.", turso_status, accounts_count)
+        } else {
+            format!("Đã xóa tài khoản và lưu vào SQLite cục bộ — Còn {} tài khoản.", accounts_count)
+        }
+    }))
 }
 
 /* ==================== TOURNAMENT SETUP, GOOGLE SHEET IMPORT & SMART DRAW ==================== */
@@ -1639,8 +1705,25 @@ async fn manual_backup(State(shared): State<Arc<SharedServerState>>) -> Json<Val
         let mut guard = shared.app.write().unwrap();
         guard.last_backup_at = Some(s.clone());
     }
-    shared.persist_and_broadcast();
-    Json(json!({ "ok": stamp.is_some(), "lastBackupAt": stamp }))
+    let (turso_status, accounts_count) = shared.persist_and_broadcast_await().await;
+    let synced_ok = turso_status.starts_with("SAVED_OK") || turso_status == "LOCAL_SQLITE_ONLY";
+    Json(json!({
+        "ok": stamp.is_some() && synced_ok,
+        "lastBackupAt": stamp,
+        "storage": if is_turso_configured() { "TURSO_CLOUD_AND_SQLITE" } else { "SQLITE_LOCAL" },
+        "tursoStatus": turso_status,
+        "accountsCount": accounts_count,
+        "syncedOk": synced_ok,
+        "message": if is_turso_configured() {
+            if synced_ok {
+                format!("Sao lưu thành công lên Turso Cloud ({}) & SQLite — {} tài khoản đã được bảo vệ.", turso_status, accounts_count)
+            } else {
+                format!("Cảnh báo: Đồng bộ Turso Cloud thất bại ({}). Vui lòng kiểm tra kết nối!", turso_status)
+            }
+        } else {
+            format!("Đã sao lưu SQLite cục bộ ({}) — {} tài khoản.", stamp.clone().unwrap_or_default(), accounts_count)
+        }
+    }))
 }
 
 /* ==================== DISCIPLINE SWITCHER (LIEN_QUAN / VALORANT / TFT) ==================== */

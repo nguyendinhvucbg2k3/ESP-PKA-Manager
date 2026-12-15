@@ -84,6 +84,7 @@ export function App() {
   const [wakeDetail, setWakeDetail] = useState<string>(
     "Đang gửi tín hiệu đánh thức máy chủ Cloud Render (esp-pka-manager-1.onrender.com)..."
   );
+  const [tursoSyncLabel, setTursoSyncLabel] = useState<string | null>(null);
 
   // Auth & Remember-Me Session Persistence
   const [currentUser, setCurrentUser] = useState<Account | null>(null);
@@ -188,6 +189,7 @@ export function App() {
           const health = await pingCloudHealth(12000);
           if (!alive) return;
           if (health?.ok) {
+            if (health.tursoStatus) setTursoSyncLabel(health.tursoStatus);
             setWakeStage(2);
             setWakeProgress(84);
             setWakeDetail(
@@ -202,7 +204,11 @@ export function App() {
               connectWs();
               // Keep Render awake every 4 minutes while Desktop App is open
               keepAliveTimer = window.setInterval(() => {
-                pingCloudHealth(8000).catch(() => {});
+                pingCloudHealth(8000)
+                  .then((h) => {
+                    if (h?.tursoStatus) setTursoSyncLabel(h.tursoStatus);
+                  })
+                  .catch(() => {});
               }, 240000);
               return;
             } catch {
@@ -570,6 +576,19 @@ export function App() {
                   {state.network.lanIp}:{state.network.port}
                 </strong>
               </span>
+            )}
+            {connMode === "CLOUD" && tursoSyncLabel && (
+              <button
+                onClick={() => setActiveTab("admin-rbac")}
+                title={`Trạng thái CSDL Turso Cloud: ${tursoSyncLabel}`}
+                className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                  tursoSyncLabel.startsWith("SAVED_OK") || tursoSyncLabel.startsWith("LOADED_OK")
+                    ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
+                    : "bg-amber-500/15 border-amber-400/40 text-amber-200"
+                }`}
+              >
+                DB Turso: {tursoSyncLabel.startsWith("SAVED_OK") || tursoSyncLabel.startsWith("LOADED_OK") ? "Đã lưu ✓" : tursoSyncLabel}
+              </button>
             )}
             {isDesktopRuntime() && (
               <button
