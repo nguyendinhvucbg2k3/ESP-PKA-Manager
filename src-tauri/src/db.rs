@@ -6,12 +6,90 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub fn db_path() -> PathBuf {
+    if let Ok(custom_dir) = std::env::var("PEC_DATA_DIR") {
+        let dir = PathBuf::from(custom_dir);
+        let _ = std::fs::create_dir_all(&dir);
+        return dir.join("pec_ops.db");
+    }
     let base = std::env::var("LOCALAPPDATA")
+        .or_else(|_| std::env::var("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
     let dir = base.join("pec-esports-desktop-data");
     let _ = std::fs::create_dir_all(&dir);
     dir.join("pec_ops.db")
+}
+
+/// Optional Turso (libSQL Cloud Free 9GB) HTTP persistence so Render/Koyeb free containers never lose state
+pub fn is_turso_configured() -> bool {
+    std::env::var("TURSO_DATABASE_URL").map(|s| !s.trim().is_empty()).unwrap_or(false)
+        && std::env::var("TURSO_AUTH_TOKEN").map(|s| !s.trim().is_empty()).unwrap_or(false)
+}
+
+fn turso_http_url() -> Option<String> {
+    let raw = std::env::var("TURSO_DATABASE_URL").ok()?;
+    let clean = raw.trim().trim_end_matches('/');
+    let https = if let Some(rest) = clean.strip_prefix("libsql://") {
+        format!("https://{}", rest)
+    } else {
+        clean.to_string()
+    };
+    Some(format!("{}/v2/pipeline", https))
+}
+
+pub async fn turso_load_state() -> Option<AppState> {
+    let url = turso_http_url()?;
+    let token = std::env::var("TURSO_AUTH_TOKEN").ok()?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .ok()?;
+    let body = serde_json::json!({
+        "requests": [
+            { "type": "execute", "stmt": { "sql": "CREATE TABLE IF NOT EXISTS pec_cloud_state (id INTEGER PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)" } },
+            { "type": "execute", "stmt": { "sql": "SELECT payload FROM pec_cloud_state WHERE id = 1" } },
+            { "type": "close" }
+        ]
+    });
+    let resp = client
+        .post(&url)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .ok()?;
+    let val: serde_json::Value = resp.json().await.ok()?;
+    let payload = val["results"][1]["response"]["result"]["rows"][0][0]["value"].as_str()?;
+    serde_json::from_str::<AppState>(payload).ok()
+}
+
+pub async fn turso_save_state(json_str: String) {
+    let Some(url) = turso_http_url() else { return };
+    let Ok(token) = std::env::var("TURSO_AUTH_TOKEN") else { return };
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+    else {
+        return;
+    };
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let body = serde_json::json!({
+        "requests": [
+            { "type": "execute", "stmt": { "sql": "CREATE TABLE IF NOT EXISTS pec_cloud_state (id INTEGER PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)" } },
+            {
+                "type": "execute",
+                "stmt": {
+                    "sql": "INSERT INTO pec_cloud_state (id, payload, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
+                    "args": [
+                        { "type": "text", "value": json_str },
+                        { "type": "text", "value": now }
+                    ]
+                }
+            },
+            { "type": "close" }
+        ]
+    });
+    let _ = client.post(&url).bearer_auth(token).json(&body).send().await;
 }
 
 pub fn init_and_load_state(path: &Path) -> AppState {

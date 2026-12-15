@@ -1,6 +1,6 @@
 use crate::db::{
     create_default_tft_state, create_default_valorant_veto, create_sqlite_backup,
-    record_checkin_sqlite, save_state,
+    is_turso_configured, record_checkin_sqlite, save_state, turso_save_state,
 };
 use crate::importer::{
     fetch_google_sheet_csv, parse_registration_csv, rebuild_brackets_from_teams,
@@ -46,6 +46,13 @@ impl SharedServerState {
     pub fn persist_and_broadcast(&self) {
         if let Ok(guard) = self.app.read() {
             save_state(&self.db_path, &guard);
+            if is_turso_configured() {
+                if let Ok(full_json) = serde_json::to_string(&*guard) {
+                    tokio::spawn(async move {
+                        turso_save_state(full_json).await;
+                    });
+                }
+            }
             let public_state = PublicAppState::from(&*guard);
             if let Ok(payload) = serde_json::to_string(&public_state) {
                 let _ = self.tx.send(payload);
@@ -1564,6 +1571,47 @@ async fn delete_task(
     Json(json!({ "ok": true }))
 }
 
+async fn health_check() -> Json<Value> {
+    Json(json!({
+        "ok": true,
+        "service": "pec-esports-ops",
+        "storage": if is_turso_configured() { "TURSO_CLOUD_AND_SQLITE" } else { "SQLITE_LOCAL" }
+    }))
+}
+
+async fn export_backup_json(State(shared): State<Arc<SharedServerState>>) -> impl IntoResponse {
+    let guard = shared.app.read().unwrap();
+    let body = serde_json::to_string_pretty(&*guard).unwrap_or_else(|_| "{}".to_string());
+    (
+        [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Disposition", "attachment; filename=\"PEC_Esports_Backup.json\""),
+        ],
+        body,
+    )
+}
+
+async fn import_backup_json(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(imported): Json<AppState>,
+) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        *guard = imported;
+        push_audit(
+            &mut guard,
+            "Admin",
+            RoleTier::Admin,
+            "KHÔI PHỤC BACKUP HYBRID",
+            "pec_ops.db",
+            "Nạp lại toàn bộ dữ liệu giải đấu từ file PEC_Esports_Backup.json.",
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "message": "Đã khôi phục toàn bộ dữ liệu giải đấu thành công!" }))
+}
+
 async fn manual_backup(State(shared): State<Arc<SharedServerState>>) -> Json<Value> {
     let stamp = create_sqlite_backup(&shared.db_path);
     if let Some(ref s) = stamp {
@@ -2049,6 +2097,7 @@ async fn handle_ws(socket: WebSocket, shared: Arc<SharedServerState>) {
 
 pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
+        .route("/api/health", get(health_check))
         .route("/api/state", get(get_state))
         .route("/api/auth/login", post(login_handler))
         .route("/api/auth/me", get(session_me))
@@ -2088,6 +2137,8 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         .route("/api/tasks", post(create_task))
         .route("/api/tasks/{id}", put(update_task).delete(delete_task))
         .route("/api/backup", post(manual_backup))
+        .route("/api/backup/export-json", get(export_backup_json))
+        .route("/api/backup/import-json", post(import_backup_json))
         .route("/ws", get(ws_handler))
         .with_state(shared)
         .layer(CorsLayer::permissive());

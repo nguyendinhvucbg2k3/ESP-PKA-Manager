@@ -4,7 +4,7 @@ pub mod models;
 pub mod network;
 pub mod server;
 
-use crate::db::{create_sqlite_backup, db_path, init_and_load_state};
+use crate::db::{create_sqlite_backup, db_path, init_and_load_state, is_turso_configured, save_state, turso_load_state};
 use crate::network::fetch_public_wan_ip;
 use crate::server::{build_router, SharedServerState};
 use std::net::SocketAddr;
@@ -14,8 +14,9 @@ use tokio::sync::broadcast;
 
 pub fn resolve_dist_dir() -> Option<PathBuf> {
     let candidates = [
-        PathBuf::from("../dist"),
         PathBuf::from("dist"),
+        PathBuf::from("../dist"),
+        PathBuf::from("/app/dist"),
         std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("dist")))
@@ -39,6 +40,26 @@ pub fn create_shared_state() -> Arc<SharedServerState> {
 }
 
 pub async fn start_embedded_server(shared: Arc<SharedServerState>) {
+    // If Turso Cloud Free DB is configured, hydrate latest cloud snapshot on boot
+    if is_turso_configured() {
+        if let Some(cloud_state) = turso_load_state().await {
+            if let Ok(mut guard) = shared.app.write() {
+                *guard = cloud_state;
+                save_state(&shared.db_path, &guard);
+            }
+            println!(">> [PEC Cloud] Hydrated state from Turso libSQL Cloud.");
+        }
+    }
+
+    let port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8080);
+
+    if let Ok(mut guard) = shared.app.write() {
+        guard.network.port = port;
+    }
+
     // Background WAN IP detection
     let shared_wan = shared.clone();
     tokio::spawn(async move {
@@ -69,8 +90,8 @@ pub async fn start_embedded_server(shared: Arc<SharedServerState>) {
 
     let dist = resolve_dist_dir();
     let app = build_router(shared, dist);
-    let addr = SocketAddr::from(([0, 0, 0, 0], 8080));
-    println!(">> [PEC Rust Server] Listening on http://0.0.0.0:8080");
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    println!(">> [PEC Rust Server] Listening on http://0.0.0.0:{}", port);
 
     if let Ok(listener) = tokio::net::TcpListener::bind(addr).await {
         let _ = axum::serve(
@@ -81,6 +102,7 @@ pub async fn start_embedded_server(shared: Arc<SharedServerState>) {
     }
 }
 
+#[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let shared = create_shared_state();
@@ -93,5 +115,5 @@ pub fn run() {
 
     tauri::Builder::default()
         .run(tauri::generate_context!())
-        .expect("error while running PHENIKAA ESPORTS CLUB (PEC) Desktop");
+        .expect("error while running Phenikaa Esports Club (PEC) Desktop");
 }

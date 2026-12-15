@@ -423,14 +423,65 @@ export function AdminRbacView({ state, user }: Props) {
           </p>
         </div>
 
-        <button
-          disabled={!canAdmin}
-          onClick={() => apiPost("/api/backup")}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-bold disabled:opacity-40"
-        >
-          <Database className="w-4 h-4" />
-          Sao lưu SQLite ngay {state.lastBackupAt ? `(Lần cuối: ${state.lastBackupAt})` : ""}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            disabled={!canAdmin}
+            onClick={() => apiPost("/api/backup")}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-bold disabled:opacity-40"
+          >
+            <Database className="w-4 h-4" />
+            Sao lưu SQLite {state.lastBackupAt ? `(${state.lastBackupAt})` : ""}
+          </button>
+
+          <button
+            disabled={!canAdmin}
+            onClick={async () => {
+              const resp = await fetch(`${getApiBase()}/api/backup/export-json`);
+              const text = await resp.text();
+              const blob = new Blob([text], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = "PEC_Esports_Backup.json";
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              URL.revokeObjectURL(url);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-veloce-blue/25 hover:bg-veloce-blue border border-veloce-cyan/40 text-veloce-cyan hover:text-white text-xs font-bold disabled:opacity-40"
+          >
+            <Download className="w-4 h-4" /> Xuất Backup Hybrid (.json)
+          </button>
+
+          <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white cursor-pointer">
+            Nạp Backup (.json)
+            <input
+              type="file"
+              accept=".json,application/json"
+              disabled={!canAdmin}
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = async () => {
+                  try {
+                    const parsed = JSON.parse(String(reader.result));
+                    const res = await apiPost<{ ok: boolean; message: string }>(
+                      "/api/backup/import-json",
+                      parsed
+                    );
+                    setIssuedPwBanner(res.message);
+                  } catch {
+                    setIssuedPwBanner("File backup .json không hợp lệ!");
+                  }
+                };
+                reader.readAsText(file, "utf-8");
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
