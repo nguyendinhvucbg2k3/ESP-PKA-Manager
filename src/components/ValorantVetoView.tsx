@@ -47,7 +47,7 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
               Cấm / Chọn Bản đồ (Map Veto · BO{veto.bestOf})
             </h1>
             <p className="text-xs text-veloce-muted mt-1">
-              Mọi thao tác BAN / PICK / Chọn phe Attack-Defense đồng bộ tức thì sang OBS Overlay (`/obs/veto`).
+              Mọi thao tác BAN / PICK / Chọn phe Attack-Defense đồng bộ tức thì sang OBS Overlay (<code className="text-rose-300 font-mono">/obs/veto</code>).
             </p>
           </div>
 

@@ -471,7 +471,7 @@ pub fn create_seed_state() -> AppState {
             created_at: "08:50".into(),
         }],
         tasks: vec![
-            OpsTask { id: "t-1".into(), title: "Kéo danh sách đội từ Google Form & kiểm tra trùng MSSV".into(), stage: "PRE_EVENT".into(), department: "COMPETITION".into(), assignee: "Lê Quốc Bảo".into(), status: "DONE".into(), due_label: "Trước giải 2 ngày".into() },
+            OpsTask { id: "t-1".into(), title: "Kéo danh sách đội từ Google Form & kiểm tra trùng UID / Riot ID".into(), stage: "PRE_EVENT".into(), department: "COMPETITION".into(), assignee: "Lê Quốc Bảo".into(), status: "DONE".into(), due_label: "Trước giải 2 ngày".into() },
             OpsTask { id: "t-2".into(), title: "Ghim IP mạng hội trường HT1/HT2 & test quét QR bằng 4G".into(), stage: "CHECKIN_DAY".into(), department: "LOGISTICS".into(), assignee: "Nguyễn Minh Quân".into(), status: "IN_PROGRESS".into(), due_label: "07:15 sáng ngày giải".into() },
             OpsTask { id: "t-3".into(), title: "Bật OBS Browser Source /obs/bracket & /obs/scoreboard".into(), stage: "LIVE_OPS".into(), department: "MEDIA".into(), assignee: "Trần Hoàng Nam".into(), status: "TODO".into(), due_label: "08:30 sáng ngày giải".into() },
             OpsTask { id: "t-4".into(), title: "Xuất CSV Quyết toán Hoàn cọc sau trận Chung kết".into(), stage: "POST_EVENT".into(), department: "ALL".into(), assignee: "Nguyễn Minh Quân".into(), status: "TODO".into(), due_label: "18:00 sau Chung kết".into() },

@@ -19,7 +19,7 @@ import {
   Check,
 } from "lucide-react";
 import { Account, AppState, RoleTier, TIER_STYLE, canDo } from "../types";
-import { apiDelete, apiPost, apiPut, getApiBase } from "../api";
+import { apiDelete, apiPost, apiPut, getApiBase, getPublicOrigin } from "../api";
 import { useExternalLink } from "./ExternalLinkGuard";
 
 interface Props {
@@ -44,7 +44,7 @@ export function NetworkAndBroadcastView({ state, user }: Props) {
     setTimeout(() => setCopiedKey(null), 1800);
   };
 
-  const baseHost = state.network.tunnelUrl || `http://${state.network.lanIp}:${state.network.port}`;
+  const baseHost = getPublicOrigin(state.network);
   const checkinUrl = `${baseHost}/checkin`;
 
   return (
@@ -419,7 +419,7 @@ export function AdminRbacView({ state, user }: Props) {
             Quản trị Tài khoản (3 Cấp quyền) & SQLite Database
           </h1>
           <p className="text-xs text-veloce-muted mt-1">
-            Chỉ System Admin (Cấp 1) có quyền tạo/sửa/khóa tài khoản Producer & Leader và sao lưu file SQLite `pec_ops.db`.
+            Chỉ System Admin (Cấp 1) có quyền tạo/sửa/khóa tài khoản Producer & Leader và sao lưu cơ sở dữ liệu SQLite / Cloud.
           </p>
         </div>
 

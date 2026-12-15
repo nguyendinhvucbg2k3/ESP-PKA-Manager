@@ -170,15 +170,15 @@ export function BroadcastViews({ state, mode }: Props) {
 
   // 5. STAGE LED 16:9 FULLSCREEN
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-[#050B16] text-white p-8 select-none overflow-hidden">
-      <header className="flex items-center justify-between border-b border-veloce-cyan/30 pb-5">
+    <div className="h-screen flex flex-col justify-between bg-[#050B16] text-white p-6 select-none overflow-hidden">
+      <header className="shrink-0 flex items-center justify-between border-b border-veloce-cyan/30 pb-4">
         <div className="flex items-center gap-4">
-          <img src="/pec-logo.png" alt="PEC" className="w-14 h-14 rounded-2xl shadow-glow-strong" />
+          <img src="/pec-logo.png" alt="PEC" className="w-12 h-12 rounded-2xl shadow-glow-strong" />
           <div>
-            <div className="text-sm font-mono tracking-[0.25em] text-veloce-cyan uppercase">
+            <div className="text-xs font-mono tracking-[0.25em] text-veloce-cyan uppercase">
               {state.config.clubName} · STAGE LED REALTIME
             </div>
-            <h1 className="font-display text-5xl font-bold text-amber-400">{state.config.name}</h1>
+            <h1 className="font-display text-4xl font-bold text-amber-400">{state.config.name}</h1>
           </div>
         </div>
         <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-mono text-sm font-bold">
@@ -186,7 +186,7 @@ export function BroadcastViews({ state, mode }: Props) {
         </div>
       </header>
 
-      <main className="flex-1 py-6 flex flex-col justify-center">
+      <main className="flex-1 min-h-0 py-4 flex flex-col justify-center overflow-hidden">
         {slide === "MVP" ? (
           <div className="max-w-4xl mx-auto w-full space-y-4">
             <h2 className="font-display text-3xl font-bold text-amber-400 flex items-center gap-3">
@@ -208,18 +208,20 @@ export function BroadcastViews({ state, mode }: Props) {
             ))}
           </div>
         ) : (
-          <TreeBracketView state={state} user={null} obsMode />
+          <div className="overflow-auto max-h-full">
+            <TreeBracketView state={state} user={null} obsMode />
+          </div>
         )}
       </main>
 
       <footer
-        className={`rounded-2xl px-6 py-4 overflow-hidden border ${
+        className={`shrink-0 rounded-2xl px-6 py-3 overflow-hidden border ${
           state.led.tickerUrgent
             ? "bg-rose-600/90 border-rose-300 text-white"
             : "bg-veloce-blue/25 border-veloce-cyan/50 text-veloce-frost"
         }`}
       >
-        <div className="animate-marquee font-display text-xl font-bold">
+        <div className="animate-marquee font-display text-lg font-bold">
           {state.led.tickerMessage}
         </div>
       </footer>

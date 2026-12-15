@@ -71,7 +71,7 @@ function doPost(e) {
     }
     form.addMultipleChoiceItem().setTitle("Da_Dong_Coc").setChoiceValues(["YES - Đã chuyển khoản cọc", "NO - Sẽ đóng khi check-in"]).setRequired(true);
 
-    var ss = SpreadsheetApp.create("DS Đăng ký - " + (data.tournamentName || "Veloce"));
+    var ss = SpreadsheetApp.create("DS Đăng ký - " + (data.tournamentName || "Phenikaa Esports Club"));
     form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
     DriveApp.getFileById(ss.getId()).setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
 
@@ -757,7 +757,12 @@ export function SetupAndDrawView({ state, user }: Props) {
                     className="px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/40 text-xs font-semibold text-white cursor-grab flex items-center gap-1.5"
                   >
                     <GripVertical className="w-3.5 h-3.5 text-amber-300" />
-                    [{t.shortTag}] {t.name} · <span className="text-amber-200">{t.faculty}</span>
+                    [{t.shortTag}] {t.name}
+                    {t.faculty?.trim() && (
+                      <>
+                        {" "}· <span className="text-amber-200">{t.faculty}</span>
+                      </>
+                    )}
                   </div>
                 ))}
               </div>

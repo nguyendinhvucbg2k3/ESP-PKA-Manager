@@ -66,7 +66,7 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
                   TFT RIOT SCORING (8→1) · VÁN {tft.currentRound}
                 </div>
                 <h1 className="font-display text-2xl font-bold text-amber-400">
-                  BẢNG XẾP HẠNG — {state.config.name}
+                  BẢNG XẾP HẠNG ĐẤU TRƯỜNG CHÂN LÝ (TFT)
                 </h1>
               </div>
             </div>
@@ -107,7 +107,9 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-veloce-muted">{p.name} · {p.faculty}</div>
+                    <div className="text-[11px] text-veloce-muted">
+                      {p.name}{p.faculty?.trim() ? ` · ${p.faculty}` : ""}
+                    </div>
                   </div>
                 </div>
                 <div className="text-right font-mono">
@@ -309,7 +311,9 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-veloce-muted">{p.name} · {p.faculty}</div>
+                    <div className="text-[11px] text-veloce-muted">
+                      {p.name}{p.faculty?.trim() ? ` · ${p.faculty}` : ""}
+                    </div>
                   </td>
                   <td className="px-4 py-2.5 font-mono text-veloce-silver">
                     {p.placements.length > 0 ? p.placements.map((x) => `#${x}`).join(" · ") : "—"}

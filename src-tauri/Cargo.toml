@@ -1,6 +1,6 @@
 [package]
 name = "pec-esports-desktop"
-version = "2.0.0"
+version = "3.2.0"
 description = "PHENIKAA ESPORTS CLUB (PEC) — Phần mềm Quản lý & Vận hành Giải đấu Esports Sinh viên (Rust Desktop)"
 authors = ["Phenikaa Esports Club"]
 edition = "2021"

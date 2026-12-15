@@ -260,7 +260,7 @@ export function TeamsAndQrAuditView({ state }: Props) {
                       [{t.shortTag}] {t.name}
                     </div>
                     <div className="text-[11px] text-veloce-muted">
-                      {t.faculty} · Bảng {t.group} · ĐT: {t.captainPhone}
+                      {t.faculty?.trim() ? `${t.faculty} · ` : ""}Bảng {t.group} · ĐT: {t.captainPhone}
                     </div>
                   </td>
                   <td className="px-4 py-3 font-mono">
@@ -345,8 +345,8 @@ export function TeamsAndQrAuditView({ state }: Props) {
 
       {/* Team QR Card Modal */}
       {qrTeam && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="hud-card-active rounded-2xl max-w-md w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#0A1529] border border-veloce-cyan/50 shadow-2xl rounded-2xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-xs font-mono text-veloce-cyan">

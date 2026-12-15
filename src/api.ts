@@ -48,13 +48,27 @@ export async function apiDelete<T = unknown>(path: string): Promise<T> {
   return res.json();
 }
 
+export function getPublicOrigin(network: AppState["network"]): string {
+  if (network.tunnelUrl) return network.tunnelUrl.replace(/\/+$/, "");
+  if (typeof window !== "undefined") {
+    const { protocol, hostname, origin } = window.location;
+    const isLocalHost =
+      protocol === "tauri:" ||
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "tauri.localhost";
+    if (protocol === "https:" || !isLocalHost) {
+      return origin.replace(/\/+$/, "");
+    }
+  }
+  return `http://${network.lanIp}:${network.port}`;
+}
+
 export function buildQrCheckinUrl(
   network: AppState["network"],
   token: string,
   sig: string
 ): string {
-  const host = network.tunnelUrl
-    ? network.tunnelUrl
-    : `http://${network.lanIp}:${network.port}`;
+  const host = getPublicOrigin(network);
   return `${host}/checkin?token=${encodeURIComponent(token)}&sig=${encodeURIComponent(sig)}`;
 }

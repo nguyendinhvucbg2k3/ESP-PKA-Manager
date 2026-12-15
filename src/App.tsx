@@ -145,7 +145,7 @@ export function App() {
       <div className="min-h-screen flex flex-col items-center justify-center bg-veloce-abyss text-veloce-frost gap-3">
         <img src="/pec-logo.png" alt="PEC" className="w-12 h-12 animate-pulse" />
         <div className="font-mono text-sm text-veloce-cyan">
-          Đang kết nối Lõi Rust SQLite + Axum (:8080)...
+          Đang kết nối hệ thống PEC Esports Ops...
         </div>
       </div>
     );
@@ -252,7 +252,10 @@ export function App() {
                   onClick={() => {
                     apiPost("/api/tournament/switch-discipline", { discipline: g.id });
                     if (g.id === "VALORANT") setActiveTab("valorant-veto");
-                    if (g.id === "TFT") setActiveTab("tft-lobby");
+                    else if (g.id === "TFT") setActiveTab("tft-lobby");
+                    else if (activeTab === "tft-lobby" || activeTab === "valorant-veto") {
+                      setActiveTab("bracket");
+                    }
                   }}
                   className={`py-1 rounded-lg text-[10px] font-mono font-bold transition ${
                     discipline === g.id
@@ -348,9 +351,15 @@ export function App() {
         {/* Pro Top Command Bar */}
         <header className="sticky top-0 z-20 px-6 py-3 bg-[#060D1A]/90 border-b border-white/10 backdrop-blur-xl flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs font-mono">
-            <span className="px-2.5 py-1 rounded-lg bg-veloce-card border border-white/10 text-veloce-silver">
-              IP Hội trường: <strong className="text-emerald-300">{state.network.lanIp}:8080</strong>
-            </span>
+            {window.location.protocol === "https:" ? (
+              <span className="px-2.5 py-1 rounded-lg bg-veloce-card border border-emerald-500/30 text-veloce-silver">
+                Cloud Live: <strong className="text-emerald-300">{window.location.host}</strong>
+              </span>
+            ) : (
+              <span className="px-2.5 py-1 rounded-lg bg-veloce-card border border-white/10 text-veloce-silver">
+                IP Hội trường: <strong className="text-emerald-300">{state.network.lanIp}:{state.network.port}</strong>
+              </span>
+            )}
             <span className="hidden md:inline-block px-2.5 py-1 rounded-lg bg-veloce-card border border-white/10 text-veloce-silver">
               WAN: <strong className="text-veloce-cyan">{state.network.publicWanIp}</strong>
             </span>
