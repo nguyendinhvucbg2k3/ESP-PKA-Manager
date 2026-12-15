@@ -14,7 +14,7 @@ COPY src ./src
 RUN npm run build
 
 # Stage 2: Build Rust Cloud Server (pec-server, NO desktop GTK/WebKit needed!)
-FROM rust:1.85-bookworm AS rust-builder
+FROM rust:bookworm AS rust-builder
 WORKDIR /app/src-tauri
 COPY src-tauri/Cargo.toml src-tauri/build.rs ./
 COPY src-tauri/src ./src
