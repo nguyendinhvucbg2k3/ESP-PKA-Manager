@@ -15,6 +15,7 @@ import {
 import { Account, AppState, Seat, Team, canDo } from "../types";
 import { apiPost, buildQrCheckinUrl, getApiBase } from "../api";
 import { useExternalLink } from "./ExternalLinkGuard";
+import { TacticalOptic } from "./fragma/TacticalGlass";
 
 interface Props {
   state: AppState;
@@ -35,29 +36,30 @@ export function SeatingMapView({ state, user }: Props) {
     const t = getTeam(seat.teamId);
     const borderCls =
       seat.groupZone === "A"
-        ? "border-l-cyan-400"
+        ? "border-l-sky-400"
         : seat.groupZone === "B"
         ? "border-l-amber-400"
         : seat.groupZone === "C"
-        ? "border-l-purple-400"
+        ? "border-l-rose-400"
         : "border-l-emerald-400";
     return (
       <button
         key={seat.id}
+        type="button"
         onClick={() => setSelected(seat)}
-        className={`w-full text-left p-2.5 rounded-xl border border-white/10 border-l-4 ${borderCls} transition ${
+        className={`w-full text-left p-2.5 rounded-xl border border-white/10 border-l-4 ${borderCls} backdrop-blur-md transition hover:-translate-y-0.5 ${
           seat.status === "ISSUE"
-            ? "bg-rose-950/50 border-rose-500/50"
+            ? "bg-rose-950/45 border-rose-500/45"
             : seat.status === "PLAYING"
             ? "bg-amber-950/30 border-amber-400/40"
             : seat.status === "READY"
-            ? "bg-emerald-950/35 border-emerald-500/35"
-            : "bg-veloce-card/90 hover:border-veloce-cyan/60"
+            ? "bg-emerald-950/35 border-emerald-400/40"
+            : "bg-black/35 hover:border-white/25"
         }`}
       >
         <div className="flex items-center justify-between text-[11px] font-mono">
           <span className="font-bold text-veloce-cyan">{seat.code}</span>
-          <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-veloce-frost">
+          <span className="px-1.5 py-0.5 rounded-md bg-white/10 text-[10px] text-veloce-frost">
             {seat.status}
           </span>
         </div>
@@ -70,33 +72,40 @@ export function SeatingMapView({ state, user }: Props) {
 
   return (
     <div className="space-y-5">
-      <div className="hud-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2">
-            <MapPin className="w-6 h-6 text-veloce-cyan" />
+      <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-wrap items-center justify-between gap-4">
+        <TacticalOptic accent="rgba(56, 189, 248, 0.22)" />
+        <div className="relative space-y-1">
+          <div className="text-[11px] font-mono font-bold uppercase tracking-[0.2em] text-sky-300">
+            VENUE SEATING MAP · REALTIME CHECK-IN SYNC
+          </div>
+          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
+            <MapPin className="w-6 h-6 text-sky-400" />
             Sơ đồ Chỗ ngồi Hội trường ({hall})
           </h1>
-          <p className="text-xs text-veloce-muted mt-1">
+          <p className="text-xs text-veloce-silver">
             Tự động chuyển xanh (READY) ngay khi Leader quét QR Check-in trên điện thoại (Wi-Fi hoặc 4G).
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl bg-veloce-abyss p-1 border border-white/10">
+        <div className="relative inline-flex rounded-xl bg-black/40 p-1 border border-white/10">
           {(["HT1", "HT2"] as const).map((h) => (
             <button
               key={h}
+              type="button"
               onClick={() => setHall(h)}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition ${
-                hall === h ? "bg-veloce-blue text-white shadow-glow" : "text-veloce-silver"
+              className={`px-4 py-1.5 rounded-lg text-xs font-mono font-bold transition ${
+                hall === h
+                  ? "bg-[var(--accent-primary)] text-white shadow"
+                  : "text-veloce-muted hover:text-white"
               }`}
             >
               {h} ({h === "HT1" ? "Bảng A & B" : "Bảng C & D"})
             </button>
           ))}
         </div>
-      </div>
+      </section>
 
-      <div className="hud-card rounded-2xl p-5 space-y-5">
+      <div className="hud-card rounded-3xl p-5 space-y-5">
         <div className="py-2.5 rounded-xl bg-veloce-blue/20 border border-veloce-cyan/40 text-center font-display text-sm font-bold tracking-widest flex items-center justify-center gap-2">
           <Monitor className="w-4 h-4 text-veloce-cyan" />
           SÂN KHẤU CHÍNH & MÀN HÌNH LED ({hall})

@@ -21,6 +21,7 @@ import {
 import { Account, AppState, RoleTier, TIER_STYLE, canDo } from "../types";
 import { apiDelete, apiGet, apiPost, apiPut, getApiBase, getPublicOrigin } from "../api";
 import { useExternalLink } from "./ExternalLinkGuard";
+import { TacticalOptic } from "./fragma/TacticalGlass";
 
 interface Props {
   state: AppState;
@@ -49,24 +50,29 @@ export function NetworkAndBroadcastView({ state, user }: Props) {
 
   return (
     <div className="space-y-5">
-      <div className="hud-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2">
-            <Wifi className="w-6 h-6 text-veloce-cyan" />
+      <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-wrap items-center justify-between gap-4">
+        <TacticalOptic accent="rgba(56, 189, 248, 0.22)" />
+        <div className="relative space-y-1">
+          <div className="text-[11px] font-mono font-bold uppercase tracking-[0.2em] text-sky-300">
+            NETWORK OPS · VENUE IP · OBS / LED STUDIO
+          </div>
+          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
+            <Wifi className="w-6 h-6 text-sky-400" />
             Mạng Hội trường, Kiểm tra IP & Trình chiếu OBS / LED
           </h1>
-          <p className="text-xs text-veloce-muted mt-1">
+          <p className="text-xs text-veloce-silver">
             Máy chủ Axum (Rust) chạy ngay trên máy tính này — 0đ tiền server, hỗ trợ cả Wi-Fi LAN lẫn 4G HTTPS.
           </p>
         </div>
 
         <button
+          type="button"
           onClick={() => apiPost("/api/network/refresh")}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white"
+          className="relative inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs font-semibold text-white transition"
         >
-          <RefreshCw className="w-4 h-4 text-veloce-cyan" /> Quét lại IP mạng
+          <RefreshCw className="w-4 h-4 text-sky-300" /> Quét lại IP mạng
         </button>
-      </div>
+      </section>
 
       {/* IP Inspector + Quick QR to open Check-in on Leader Phone */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
