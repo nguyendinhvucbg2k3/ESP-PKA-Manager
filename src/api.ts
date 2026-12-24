@@ -30,6 +30,10 @@ export function getConnectionMode(): ConnectionMode {
   if (!isDesktopRuntime() && window.location.protocol === "https:") {
     return "CLOUD";
   }
+  // When opened directly in a web browser on a local HTTP LAN server (e.g. :8080), use LOCAL immediately
+  if (!isDesktopRuntime() && window.location.protocol === "http:") {
+    return "LOCAL";
+  }
   // Only allow temporary LOCAL LAN failover within the current session
   const sessionMode = sessionStorage.getItem(SESSION_MODE_KEY);
   if (sessionMode === "LOCAL") return "LOCAL";
