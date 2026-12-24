@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Crown, Flame, Shuffle, CheckCircle2, RotateCcw, Tv } from "lucide-react";
+import { Crown, Flame, Shuffle, CheckCircle2, RotateCcw, Tv, Trophy, X } from "lucide-react";
 import { Account, AppState, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
 import { useExternalLink } from "./ExternalLinkGuard";
@@ -16,12 +16,24 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
   const { openExternal } = useExternalLink();
   const tft = state.tft;
   const canOps = canDo(user, "OPS_CORE");
+  const canSetup = canDo(user, "SETUP_DRAW");
   const activeFmt = getFormatDefinition("TFT", state.config.format);
   const ruleset = { ...activeFmt.defaultRuleset, ...(state.config.rulesetConfig || {}) };
   const sortedPlayers = sortTftPlayersOfficial(tft.players);
   // Local draft placements per lobby: lobbyId -> { playerId -> rank 1..8 }
   const [drafts, setDrafts] = useState<Record<string, Record<string, number>>>({});
   const [msg, setMsg] = useState<string | null>(null);
+  const [finalsModalOpen, setFinalsModalOpen] = useState(false);
+  const [selectedFinalistIds, setSelectedFinalistIds] = useState<string[]>([]);
+  const [resetPointsForFinals, setResetPointsForFinals] = useState(true);
+  const [finalsThreshold, setFinalsThreshold] = useState(20);
+  const [advancingFinals, setAdvancingFinals] = useState(false);
+
+  const openFinalsModal = () => {
+    setSelectedFinalistIds(sortedPlayers.slice(0, 8).map((p) => p.id));
+    setFinalsThreshold(tft.checkmateThreshold || 20);
+    setFinalsModalOpen(true);
+  };
 
   const getPlayer = (id: string) => tft.players.find((p) => p.id === id);
 
@@ -204,6 +216,16 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
           >
             <Shuffle className="w-4 h-4" /> Reseed Ván {tft.currentRound + 1}
           </button>
+
+          {canSetup && tft.players.length > 8 && (
+            <button
+              type="button"
+              onClick={openFinalsModal}
+              className="tactical-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold"
+            >
+              <Trophy className="w-4 h-4" /> Chốt Top 8 → Chung kết
+            </button>
+          )}
 
           <button
             type="button"
@@ -503,6 +525,136 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
           </table>
         </div>
       </div>
+
+      {/* TFT TOP 8 CHECKMATE FINALS WIZARD MODAL */}
+      {finalsModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="hud-card-active rounded-3xl max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                  <Trophy className="w-3.5 h-3.5" /> CHUYỂN VÒNG LOẠI → CHUNG KẾT TOP 8 TFT
+                </div>
+                <h3 className="font-display text-xl font-bold text-white mt-0.5">
+                  Lập Lobby Chung kết Checkmate ({finalsThreshold}đ)
+                </h3>
+                <p className="text-xs text-veloce-silver mt-1">
+                  Hệ thống tự động chọn Top 8 theo chuẩn Riot 6-bước Tie-breaker. Bạn có thể tích chọn lại tối đa 8 kỳ thủ trước khi xác nhận.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFinalsModalOpen(false)}
+                className="p-1.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-veloce-silver"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-black/35 border border-white/10">
+              <label className="flex items-center gap-2 text-xs text-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={resetPointsForFinals}
+                  onChange={(e) => setResetPointsForFinals(e.target.checked)}
+                  className="accent-amber-400"
+                />
+                <span>Reset điểm về 0 cho Vòng Chung kết (Chuẩn Riot)</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-veloce-silver shrink-0">Ngưỡng Checkmate:</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={40}
+                  value={finalsThreshold}
+                  onChange={(e) => setFinalsThreshold(Number(e.target.value) || 20)}
+                  className="tactical-input w-20 px-2.5 py-1 rounded-lg text-xs font-mono text-center"
+                />
+                <span className="text-xs text-veloce-muted">điểm</span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+              <div className="text-[11px] font-mono text-amber-300 font-bold">
+                ĐÃ CHỌN: {selectedFinalistIds.length} / 8 KỲ THỦ
+              </div>
+              {sortedPlayers.map((p, idx) => {
+                const checked = selectedFinalistIds.includes(p.id);
+                return (
+                  <label
+                    key={p.id}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                      checked
+                        ? "bg-amber-400/15 border-amber-400/45 text-white"
+                        : "bg-white/[0.03] border-white/10 text-veloce-silver"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          setSelectedFinalistIds((prev) =>
+                            prev.includes(p.id)
+                              ? prev.filter((x) => x !== p.id)
+                              : prev.length < 8
+                              ? [...prev, p.id]
+                              : prev
+                          );
+                        }}
+                        className="accent-amber-400"
+                      />
+                      <span className="font-mono text-[10px] text-veloce-muted">#{idx + 1}</span>
+                      <span className="font-bold truncate">{p.name}</span>
+                      <span className="font-mono text-[10px] text-amber-200 truncate">
+                        {p.riotId}
+                      </span>
+                    </span>
+                    <span className="font-mono font-bold text-amber-300 shrink-0">
+                      {p.totalPoints}đ
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setFinalsModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/12 text-xs text-veloce-silver font-semibold"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={advancingFinals || selectedFinalistIds.length === 0}
+                onClick={async () => {
+                  setAdvancingFinals(true);
+                  try {
+                    await apiPost("/api/tft/advance-finals", {
+                      playerIds: selectedFinalistIds,
+                      resetPoints: resetPointsForFinals,
+                      checkmateThreshold: finalsThreshold,
+                    });
+                    setMsg(
+                      `✓ Đã chốt Top ${selectedFinalistIds.length} vào Lobby Chung kết Checkmate ${finalsThreshold}đ!`
+                    );
+                    setFinalsModalOpen(false);
+                  } finally {
+                    setAdvancingFinals(false);
+                  }
+                }}
+                className="tactical-btn-primary inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-bold disabled:opacity-45"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {advancingFinals ? "Đang lập Lobby..." : "Xác nhận Lập Lobby Chung kết"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

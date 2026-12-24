@@ -15,9 +15,10 @@ import {
   X,
 } from "lucide-react";
 import { Account, AppState, MapScore, MatchNode, Team, canDo } from "../types";
-import { apiPost, getApiBase } from "../api";
+import { apiDelete, apiPost, getApiBase } from "../api";
 import { FORMAT_META, VALORANT_MAPS, getGameTheme } from "../theme";
 import { TreeBracketView } from "./TreeBracketView";
+import { AdvancePlayoffsModal } from "./AdvancePlayoffsModal";
 import { useExternalLink } from "./ExternalLinkGuard";
 import { LiveStatusPill, TacticalOptic } from "./fragma/TacticalGlass";
 import {
@@ -716,6 +717,88 @@ export function FormatCompetitionView({
   const [editing, setEditing] = useState<MatchNode | null>(null);
   const [swissMsg, setSwissMsg] = useState<string | null>(null);
   const [syncingRoster, setSyncingRoster] = useState(false);
+  const [stageView, setStageView] = useState<"STAGE1" | "PLAYOFFS">(
+    state.led.activeBracketGroup === "PLAYOFFS" ? "PLAYOFFS" : "STAGE1"
+  );
+  const [advanceModalOpen, setAdvanceModalOpen] = useState(false);
+
+  const stage1MatchesAll = state.matches.filter((m) => m.group !== "PLAYOFFS");
+  const stage1DoneAll = stage1MatchesAll.filter((m) => m.status === "COMPLETED").length;
+  const playoffMatchesAll = state.matches.filter(
+    (m) => m.group === "PLAYOFFS" && m.id !== "m-grand-final"
+  );
+  const playoffDoneAll = playoffMatchesAll.filter((m) => m.status === "COMPLETED").length;
+  const hasPlayoffs = playoffMatchesAll.length > 0;
+  const canManagePlayoffs = canDo(user, "SETUP_DRAW");
+
+  const stageSwitcherBar = !obsMode && !standingsOnly ? (
+    <div className="hud-card rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="inline-flex rounded-xl bg-black/45 p-1 border border-white/10">
+        <button
+          type="button"
+          onClick={() => setStageView("STAGE1")}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 ${
+            stageView === "STAGE1"
+              ? "bg-[var(--accent-primary)] text-white shadow"
+              : "text-veloce-silver hover:text-white"
+          }`}
+        >
+          <span>Giai đoạn 1 · Vòng Bảng</span>
+          <span className="px-1.5 py-0.5 rounded bg-black/30 text-[10px] font-mono">
+            {stage1DoneAll}/{stage1MatchesAll.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          disabled={!hasPlayoffs}
+          onClick={() => setStageView("PLAYOFFS")}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 disabled:opacity-45 ${
+            stageView === "PLAYOFFS" && hasPlayoffs
+              ? "bg-amber-400 text-slate-950 font-bold shadow"
+              : "text-veloce-silver hover:text-white"
+          }`}
+        >
+          <Trophy className="w-3.5 h-3.5" />
+          <span>Giai đoạn 2 · Playoffs</span>
+          <span className="px-1.5 py-0.5 rounded bg-black/25 text-[10px] font-mono">
+            {hasPlayoffs ? `${playoffDoneAll}/${playoffMatchesAll.length}` : "Chưa mở"}
+          </span>
+        </button>
+      </div>
+
+      {canManagePlayoffs && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAdvanceModalOpen(true)}
+            className="tactical-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold"
+          >
+            <Trophy className="w-3.5 h-3.5" />
+            {hasPlayoffs ? "Xếp lại nhánh Playoffs" : "Chốt Vòng bảng → Chuyển Playoffs"}
+          </button>
+          {hasPlayoffs && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (
+                  !window.confirm(
+                    "Đặt lại nhánh Playoffs? (Toàn bộ kết quả Vòng bảng vẫn được giữ nguyên)"
+                  )
+                ) {
+                  return;
+                }
+                await apiDelete("/api/bracket/playoffs");
+                setStageView("STAGE1");
+              }}
+              className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-xs font-semibold"
+            >
+              Đặt lại Playoffs
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  ) : null;
 
   const hasTeamConflict = !obsMode && state.teams.length !== state.config.maxTeams;
   const conflictBanner = hasTeamConflict ? (
@@ -776,12 +859,38 @@ export function FormatCompetitionView({
     format === "RR_TO_DE" ||
     format === "BOUNTY_RR";
 
+  // Dedicated Stage 2: Playoffs view (preserving Stage 1 results!)
+  if (!standingsOnly && stageView === "PLAYOFFS" && hasPlayoffs) {
+    return (
+      <div className="space-y-4">
+        {conflictBanner}
+        {stageSwitcherBar}
+        <TreeBracketView state={state} user={user} obsMode={obsMode} forcedGroup="PLAYOFFS" />
+        {advanceModalOpen && (
+          <AdvancePlayoffsModal
+            state={state}
+            onClose={() => setAdvanceModalOpen(false)}
+            onAdvanced={() => setStageView("PLAYOFFS")}
+          />
+        )}
+      </div>
+    );
+  }
+
   // For SE / DE / GSL / TRIPLE_ELIM when NOT in standingsOnly mode, delegate to the game-themed SVG TreeBracketView
   if (!standingsOnly && !isRoundRobinFormat && format !== "SWISS" && format !== "SWISS_TO_DE") {
     return (
       <div className="space-y-4">
         {conflictBanner}
+        {stageSwitcherBar}
         <TreeBracketView state={state} user={user} obsMode={obsMode} />
+        {advanceModalOpen && (
+          <AdvancePlayoffsModal
+            state={state}
+            onClose={() => setAdvanceModalOpen(false)}
+            onAdvanced={() => setStageView("PLAYOFFS")}
+          />
+        )}
       </div>
     );
   }
@@ -790,7 +899,7 @@ export function FormatCompetitionView({
     String.fromCharCode(65 + i)
   );
   const activeGroup = obsMode ? state.led.activeBracketGroup || "A" : group;
-  const isSwiss = format === "SWISS";
+  const isSwiss = format === "SWISS" || format === "SWISS_TO_DE";
 
   const scopedMatches = useMemo(() => {
     if (isSwiss) return state.matches.filter((m) => m.bracketSide === "SWISS");
@@ -848,6 +957,7 @@ export function FormatCompetitionView({
   return (
     <div className="space-y-5">
       {conflictBanner}
+      {stageSwitcherBar}
       {/* Header (hidden in OBS mode) */}
       {!obsMode && (
         <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-wrap items-center justify-between gap-4">
@@ -1209,6 +1319,14 @@ export function FormatCompetitionView({
           state={state}
           user={user}
           onClose={() => setEditing(null)}
+        />
+      )}
+
+      {advanceModalOpen && (
+        <AdvancePlayoffsModal
+          state={state}
+          onClose={() => setAdvanceModalOpen(false)}
+          onAdvanced={() => setStageView("PLAYOFFS")}
         />
       )}
     </div>
