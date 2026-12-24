@@ -1,0 +1,9 @@
+{
+  "install": "npm install --no-audit --no-fund && mkdir -p \"$HOME/tools\" \"$HOME/.local/bin\" && ( [ -d \"$HOME/tools/Fragma-UI/.git\" ] || git clone --depth=1 https://github.com/minh-kendo25/Fragma-UI.git \"$HOME/tools/Fragma-UI\" ) && printf '#!/usr/bin/env bash\\nexec node \"%s/tools/Fragma-UI/cli.mjs\" \"$@\"\\n' \"$HOME\" > \"$HOME/.local/bin/fragma-ui\" && chmod +x \"$HOME/.local/bin/fragma-ui\" && ( sed -i '/case \\$- in/,/esac/d' \"$HOME/.bashrc\" 2>/dev/null || true ) && ( grep -qxF 'export PATH=\"$HOME/.local/bin:$PATH\"' \"$HOME/.bashrc\" || echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> \"$HOME/.bashrc\" )",
+  "terminals": [
+    {
+      "name": "Vite Dev Server",
+      "command": "npm run dev"
+    }
+  ]
+}
