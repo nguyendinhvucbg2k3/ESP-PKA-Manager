@@ -82,10 +82,14 @@ const QrCheckinPage = lazy(() =>
 const BroadcastViews = lazy(() =>
   import("./components/BroadcastViews").then((m) => ({ default: m.BroadcastViews }))
 );
+const TeamManagerView = lazy(() =>
+  import("./components/TeamManagerView").then((m) => ({ default: m.TeamManagerView }))
+);
 
 type TabId =
   | "overview"
   | "tournament-setup"
+  | "team-manager"
   | "setup-draw"
   | "bracket"
   | "valorant-veto"
@@ -101,6 +105,7 @@ type TabId =
 const TAB_TITLES: Record<TabId, string> = {
   overview: "Tổng quan Giải đấu",
   "tournament-setup": "Thiết lập Giải đấu & Thể thức",
+  "team-manager": "Quản lý Đội tuyển / Kỳ thủ",
   "setup-draw": "Google Form · Import · Bốc thăm",
   bracket: "Nhánh đấu & Bảng đấu",
   "valorant-veto": "VALORANT Map Veto Studio",
@@ -225,7 +230,9 @@ export function App() {
       ws.onmessage = (ev) => {
         try {
           const parsed = JSON.parse(ev.data) as AppState;
-          if (alive) setState(parsed);
+          if (alive) {
+            React.startTransition(() => setState(parsed));
+          }
         } catch {
           // ignore
         }
@@ -676,6 +683,13 @@ export function App() {
             .slice(0, 8)
         )}
         {navBtn(
+          "team-manager",
+          discipline === "TFT" ? "Quản lý Kỳ thủ TFT" : "Quản lý Đội tuyển",
+          <Users className="w-4 h-4 text-cyan-300" />,
+          `${discipline === "TFT" ? state.tft.players.length : state.teams.length}/${state.config.maxTeams}`,
+          (discipline === "TFT" ? state.tft.players.length : state.teams.length) !== state.config.maxTeams
+        )}
+        {navBtn(
           "setup-draw",
           "Google Form · Import · Bốc thăm",
           <FileSpreadsheet className="w-4 h-4 text-amber-400" />
@@ -1105,6 +1119,10 @@ export function App() {
                     selectTab(discipline === "TFT" ? "tft-lobby" : "bracket")
                   }
                 />
+              )}
+
+              {activeTab === "team-manager" && (
+                <TeamManagerView state={state} user={currentUser} />
               )}
 
               {activeTab === "setup-draw" && (

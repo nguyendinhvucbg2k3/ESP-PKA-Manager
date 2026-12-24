@@ -47,8 +47,8 @@ body {
     radial-gradient(ellipse 68% 48% at 14% -6%, var(--ambient-top), transparent 62%),
     radial-gradient(ellipse 52% 44% at 90% 14%, var(--ambient-side), transparent 64%),
     linear-gradient(180deg, #060d1b 0%, #050a14 100%);
-  background-attachment: fixed;
-  transition: background-image 320ms ease;
+  background-repeat: no-repeat;
+  min-height: 100vh;
 }
 
 body.obs-transparent {
@@ -56,60 +56,55 @@ body.obs-transparent {
   background-image: none !important;
 }
 
-/* Esports Tactical Glass — Multi-layer Frosted Surfaces */
+/* Esports Tactical Glass — GPU-Optimized Surfaces (zero scroll repaint lag) */
 .hud-card {
   position: relative;
   background: linear-gradient(
     165deg,
-    rgba(16, 33, 62, 0.72) 0%,
-    rgba(9, 20, 40, 0.84) 100%
+    rgba(16, 33, 62, 0.88) 0%,
+    rgba(9, 20, 40, 0.94) 100%
   );
   border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 10px 30px -12px rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  transition: border-color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
+    0 10px 26px -12px rgba(0, 0, 0, 0.6);
+  contain: layout style;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
 .hud-card-active {
   position: relative;
   background: linear-gradient(
     160deg,
-    rgba(18, 38, 74, 0.84) 0%,
-    rgba(9, 21, 43, 0.92) 100%
+    rgba(18, 38, 74, 0.92) 0%,
+    rgba(9, 21, 43, 0.96) 100%
   );
   border: 1px solid var(--accent-border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 0 0 1px rgba(255, 255, 255, 0.03),
-    0 18px 42px -14px rgba(0, 0, 0, 0.75),
-    0 0 28px -8px var(--accent-glow);
-  backdrop-filter: blur(18px) saturate(155%);
-  -webkit-backdrop-filter: blur(18px) saturate(155%);
+    0 16px 36px -14px rgba(0, 0, 0, 0.72),
+    0 0 24px -8px var(--accent-glow);
+  contain: layout style;
 }
 
 .tactical-sidebar {
   background: linear-gradient(
     180deg,
-    rgba(9, 20, 41, 0.88) 0%,
-    rgba(6, 14, 29, 0.94) 100%
+    rgba(9, 20, 41, 0.96) 0%,
+    rgba(6, 14, 29, 0.98) 100%
   );
   border-right: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.03);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
 }
 
 .tactical-topbar {
-  background: rgba(6, 13, 27, 0.74);
+  background: rgba(6, 13, 27, 0.92);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow:
     inset 0 -1px 0 rgba(255, 255, 255, 0.03),
-    0 8px 24px -14px rgba(0, 0, 0, 0.75);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
+    0 8px 20px -14px rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .tactical-input {

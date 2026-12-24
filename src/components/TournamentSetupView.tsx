@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   Sliders,
   Sparkles,
@@ -57,6 +58,7 @@ export function TournamentSetupView({ state, user, onSavedJump }: Props) {
   });
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [syncRosterMode, setSyncRosterMode] = useState<"SYNC_EXACT" | "ADOPT_ACTUAL" | "KEEP">("SYNC_EXACT");
 
   // Sync when server discipline/config changes externally
   useEffect(() => {
@@ -135,18 +137,24 @@ export function TournamentSetupView({ state, user, onSavedJump }: Props) {
     setSavedMsg(`Đã nạp nhanh bộ cấu hình chuẩn "${preset.label}". Bấm Lưu để áp dụng toàn hệ thống.`);
   };
 
+  const actualRosterCount =
+    discipline === "TFT" ? state.tft.players.length : state.teams.length;
+  const rosterUnit = discipline === "TFT" ? "kỳ thủ" : "đội";
+  const hasCountConflict = cfg.maxTeams !== actualRosterCount;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
     setSaving(true);
     setSavedMsg(null);
     try {
-      const payload: TournamentConfig = {
+      const payload = {
         ...cfg,
         rulesetConfig: {
           ...ruleset,
           tiebreakerChain: activeFormat.tiebreakerChain,
         },
+        syncRosterMode: hasCountConflict ? syncRosterMode : "KEEP",
       };
       // If discipline changed relative to live state, switch discipline first so backend initializes TFT/Veto states cleanly
       if (state.config.discipline !== payload.discipline) {
@@ -154,9 +162,10 @@ export function TournamentSetupView({ state, user, onSavedJump }: Props) {
           discipline: payload.discipline,
         });
       }
-      await apiPost("/api/tournament/setup", payload);
+      const res = await apiPost<{ ok: boolean; syncedCount?: number }>("/api/tournament/setup", payload);
+      const finalCount = res?.syncedCount ?? cfg.maxTeams;
       setSavedMsg(
-        `✓ Đã lưu thiết lập "${payload.name}" (${theme.shortName} · ${activeFormat.shortName}) và tự động đồng bộ sang nhánh đấu, BXH & OBS/LED!`
+        `✓ Đã lưu thiết lập "${payload.name}" (${theme.shortName} · ${activeFormat.shortName} · ${finalCount} ${rosterUnit}) và đồng bộ hoàn toàn sang nhánh đấu, Lobby, BXH & OBS/LED!`
       );
     } finally {
       setSaving(false);
@@ -195,10 +204,83 @@ export function TournamentSetupView({ state, user, onSavedJump }: Props) {
             className="tactical-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold disabled:opacity-45"
           >
             <Save className="w-4 h-4" />
-            {saving ? "Đang lưu & dựng nhánh..." : "Lưu Thiết lập & Áp dụng"}
+            {saving ? "Đang lưu & đồng bộ..." : "Lưu Thiết lập & Áp dụng"}
           </button>
         </div>
       </section>
+
+      {/* CONFLICT RESOLUTION PANEL (SETUP vs ACTUAL ROSTER FOR ALL 3 GAMES) */}
+      {hasCountConflict && (
+        <div className="p-4 rounded-2xl bg-amber-500/12 border border-amber-400/45 space-y-3">
+          <div className="flex items-start gap-2.5 text-xs text-amber-100">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold text-amber-200">
+                Phát hiện chênh lệch quy mô ({theme.shortName}): Thiết lập chọn {cfg.maxTeams} {rosterUnit}, nhưng danh sách vận hành đang có {actualRosterCount} {rosterUnit}!
+              </div>
+              <div className="text-[11px] text-amber-200/80 mt-0.5">
+                Chọn phương án xử lý xung đột khi bấm <strong>Lưu Thiết lập &amp; Áp dụng</strong>:
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {(
+              [
+                {
+                  id: "SYNC_EXACT",
+                  badge: "KHUYÊN DÙNG",
+                  title:
+                    actualRosterCount > cfg.maxTeams
+                      ? `Đồng bộ về đúng ${cfg.maxTeams} ${rosterUnit}`
+                      : `Bổ sung Slot TBD đủ ${cfg.maxTeams} ${rosterUnit}`,
+                  desc:
+                    actualRosterCount > cfg.maxTeams
+                      ? `Giữ Top ${cfg.maxTeams} ${rosterUnit} (ưu tiên đã Check-in & Seed cao), giải phóng ghế thừa và dựng lại nhánh/lobby chuẩn ${cfg.maxTeams}.`
+                      : `Tự tạo thêm ${cfg.maxTeams - actualRosterCount} slot TBD để nhánh đấu / Lobby 8 người khớp chính xác ${cfg.maxTeams}.`,
+                },
+                {
+                  id: "ADOPT_ACTUAL",
+                  badge: "AN TOÀN DỮ LIỆU",
+                  title: `Giữ nguyên ${actualRosterCount} ${rosterUnit} thực tế`,
+                  desc: `Không thêm/xóa ${rosterUnit} nào. Tự động cập nhật Thiết lập thành ${actualRosterCount} ${rosterUnit} để 2 bên khớp 100%.`,
+                },
+                {
+                  id: "KEEP",
+                  badge: "CHỈNH TAY SAU",
+                  title: "Chỉ lưu cấu hình, giữ nguyên danh sách",
+                  desc: `Lưu cấu hình ${cfg.maxTeams} ${rosterUnit} và để BTC tự thêm/xóa thủ công trong mục Quản lý Đội tuyển.`,
+                },
+              ] as const
+            ).map((opt) => {
+              const selected = syncRosterMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSyncRosterMode(opt.id)}
+                  className={`text-left p-3 rounded-xl border transition-colors ${
+                    selected
+                      ? "bg-amber-400/20 border-amber-300 text-white"
+                      : "bg-black/35 border-white/10 text-veloce-silver hover:border-white/25"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <span className="text-[10px] font-mono font-bold text-amber-300">
+                      {opt.badge}
+                    </span>
+                    {selected && <CheckCircle2 className="w-3.5 h-3.5 text-amber-300" />}
+                  </div>
+                  <div className="text-xs font-bold text-white">{opt.title}</div>
+                  <p className="text-[11px] text-veloce-muted mt-1 leading-relaxed">
+                    {opt.desc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {savedMsg && (
         <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 text-xs text-emerald-200 font-semibold flex flex-wrap items-center justify-between gap-3">

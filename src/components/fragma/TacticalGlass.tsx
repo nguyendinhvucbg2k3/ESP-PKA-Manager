@@ -25,18 +25,42 @@ export function TacticalOptic({
     if (!node || !host) return;
 
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let cachedRect: DOMRect | null = null;
+    let rafId = 0;
+    let lastX = 0;
+    let lastY = 0;
+
+    const onEnter = () => {
+      if (!reduce.matches) cachedRect = host.getBoundingClientRect();
+    };
+    const onLeave = () => {
+      cachedRect = null;
+    };
     const onMove = (e: PointerEvent) => {
       if (reduce.matches) return;
-      const rect = host.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const x = ((e.clientX - rect.left) / rect.width) * 100;
-      const y = ((e.clientY - rect.top) / rect.height) * 100;
-      node.style.setProperty("--glint-x", `${x.toFixed(1)}%`);
-      node.style.setProperty("--glint-y", `${y.toFixed(1)}%`);
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const rect = cachedRect || host.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const x = ((lastX - rect.left) / rect.width) * 100;
+        const y = ((lastY - rect.top) / rect.height) * 100;
+        node.style.setProperty("--glint-x", `${x.toFixed(1)}%`);
+        node.style.setProperty("--glint-y", `${y.toFixed(1)}%`);
+      });
     };
 
+    host.addEventListener("pointerenter", onEnter, { passive: true });
+    host.addEventListener("pointerleave", onLeave, { passive: true });
     host.addEventListener("pointermove", onMove, { passive: true });
-    return () => host.removeEventListener("pointermove", onMove);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      host.removeEventListener("pointerenter", onEnter);
+      host.removeEventListener("pointerleave", onLeave);
+      host.removeEventListener("pointermove", onMove);
+    };
   }, []);
 
   return (
@@ -245,7 +269,7 @@ export function LiveStatusPill({
       type={onClick ? "button" : undefined}
       onClick={onClick}
       title={title}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border backdrop-blur-md text-[11px] font-mono transition-all duration-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] ${toneStyles[tone]} ${
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-mono transition-colors duration-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] ${toneStyles[tone]} ${
         onClick ? "cursor-pointer active:scale-[0.98]" : ""
       } ${className}`}
     >
