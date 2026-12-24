@@ -174,7 +174,7 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
           return (
             <div
               key={m.name}
-              className={`relative rounded-2xl p-4 flex flex-col justify-between min-h-[224px] border backdrop-blur-md transition-all duration-200 overflow-hidden ${
+              className={`relative rounded-2xl p-4 flex flex-col justify-between min-h-[224px] border transition-colors duration-150 overflow-hidden ${
                 isBanned
                   ? "bg-black/55 border-rose-500/25 opacity-55"
                   : isPicked

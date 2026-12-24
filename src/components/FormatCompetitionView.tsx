@@ -715,16 +715,75 @@ export function FormatCompetitionView({
   const [group, setGroup] = useState<string>(state.led.activeBracketGroup || "A");
   const [editing, setEditing] = useState<MatchNode | null>(null);
   const [swissMsg, setSwissMsg] = useState<string | null>(null);
+  const [syncingRoster, setSyncingRoster] = useState(false);
+
+  const hasTeamConflict = !obsMode && state.teams.length !== state.config.maxTeams;
+  const conflictBanner = hasTeamConflict ? (
+    <div className="p-3.5 rounded-2xl bg-amber-500/12 border border-amber-400/45 flex flex-wrap items-center justify-between gap-3">
+      <div className="text-xs text-amber-100">
+        <strong className="text-amber-200">
+          ⚠ Xung đột quy mô ({theme.shortName}):
+        </strong>{" "}
+        Thiết lập Giải là <strong>{state.config.maxTeams} đội</strong>, nhưng Vận hành đang có{" "}
+        <strong>{state.teams.length} đội</strong>.
+      </div>
+      {canDo(user, "SETUP_DRAW") && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={syncingRoster}
+            onClick={async () => {
+              setSyncingRoster(true);
+              try {
+                await apiPost("/api/teams/sync-count", {
+                  mode: "SYNC_EXACT",
+                  targetCount: state.config.maxTeams,
+                });
+              } finally {
+                setSyncingRoster(false);
+              }
+            }}
+            className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs hover:brightness-110 disabled:opacity-50"
+          >
+            {state.teams.length > state.config.maxTeams
+              ? `Cắt về đúng ${state.config.maxTeams} đội`
+              : `Thêm Slot TBD đủ ${state.config.maxTeams} đội`}
+          </button>
+          <button
+            type="button"
+            disabled={syncingRoster}
+            onClick={async () => {
+              setSyncingRoster(true);
+              try {
+                await apiPost("/api/teams/sync-count", { mode: "ADOPT_ACTUAL" });
+              } finally {
+                setSyncingRoster(false);
+              }
+            }}
+            className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-xs disabled:opacity-50"
+          >
+            Đổi Thiết lập thành {state.teams.length} đội
+          </button>
+        </div>
+      )}
+    </div>
+  ) : null;
 
   const isRoundRobinFormat =
     format === "RR" ||
     format === "ROUND_ROBIN" ||
     format === "RR_TO_SE" ||
-    format === "RR_TO_DE";
+    format === "RR_TO_DE" ||
+    format === "BOUNTY_RR";
 
   // For SE / DE / GSL / TRIPLE_ELIM when NOT in standingsOnly mode, delegate to the game-themed SVG TreeBracketView
-  if (!standingsOnly && !isRoundRobinFormat && format !== "SWISS") {
-    return <TreeBracketView state={state} user={user} obsMode={obsMode} />;
+  if (!standingsOnly && !isRoundRobinFormat && format !== "SWISS" && format !== "SWISS_TO_DE") {
+    return (
+      <div className="space-y-4">
+        {conflictBanner}
+        <TreeBracketView state={state} user={user} obsMode={obsMode} />
+      </div>
+    );
   }
 
   const groups = Array.from({ length: Math.min(8, Math.max(1, state.config.groupCount)) }, (_, i) =>
@@ -788,6 +847,7 @@ export function FormatCompetitionView({
 
   return (
     <div className="space-y-5">
+      {conflictBanner}
       {/* Header (hidden in OBS mode) */}
       {!obsMode && (
         <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-wrap items-center justify-between gap-4">
@@ -895,7 +955,7 @@ export function FormatCompetitionView({
             return (
               <div
                 key={rec}
-                className={`rounded-2xl p-3.5 border backdrop-blur-md space-y-2 transition ${
+                className={`rounded-2xl p-3.5 border space-y-2 transition-colors ${
                   isQual
                     ? "bg-emerald-950/40 border-emerald-400/50"
                     : isElim

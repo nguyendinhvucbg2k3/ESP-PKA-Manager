@@ -225,6 +225,43 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
         </div>
       </section>
 
+      {!obsMode && tft.players.length !== state.config.maxTeams && (
+        <div className="p-3.5 rounded-2xl bg-amber-500/12 border border-amber-400/45 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-amber-100">
+            <strong className="text-amber-200">⚠ Xung đột quy mô TFT:</strong> Thiết lập Giải là{" "}
+            <strong>{state.config.maxTeams} kỳ thủ</strong>, nhưng hiện có{" "}
+            <strong>{tft.players.length} kỳ thủ</strong> ({tft.lobbies.length} Lobby).
+          </div>
+          {canDo(user, "SETUP_DRAW") && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  apiPost("/api/tft/players/sync-count", {
+                    mode: "SYNC_EXACT",
+                    targetCount: state.config.maxTeams,
+                  })
+                }
+                className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs hover:brightness-110"
+              >
+                {tft.players.length > state.config.maxTeams
+                  ? `Cắt về đúng ${state.config.maxTeams} kỳ thủ`
+                  : `Thêm Slot TBD đủ ${state.config.maxTeams} kỳ thủ`}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  apiPost("/api/tft/players/sync-count", { mode: "ADOPT_ACTUAL" })
+                }
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-xs"
+              >
+                Đổi Thiết lập thành {tft.players.length} kỳ thủ
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {msg && (
         <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 text-xs text-emerald-200 font-semibold">
           {msg}
