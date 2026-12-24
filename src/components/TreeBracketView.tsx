@@ -11,18 +11,18 @@ interface Props {
   state: AppState;
   user: Account | null;
   obsMode?: boolean;
+  forcedGroup?: string;
 }
 
 const CARD_W = 248;
 const CARD_H = 88;
 const COL_GAP = 72;
 
-export function TreeBracketView({ state, user, obsMode = false }: Props) {
+export function TreeBracketView({ state, user, obsMode = false, forcedGroup }: Props) {
   const { openExternal } = useExternalLink();
   const theme = getGameTheme(state.config.discipline);
   const isVal = theme.id === "VALORANT";
   const format = (state.config.format || "DE").toUpperCase();
-  const isSingleElim = format === "SE";
   const [group, setGroup] = useState<string>(state.led.activeBracketGroup || "A");
   const [zoom, setZoom] = useState<number>(obsMode ? 1 : 0.95);
   const [editing, setEditing] = useState<MatchNode | null>(null);
@@ -30,7 +30,12 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
   const canOperate = canDo(user, "OPS_CORE");
   const getTeam = (id?: string) => state.teams.find((t) => t.id === id);
 
-  const activeGroup = obsMode ? state.led.activeBracketGroup || "A" : group;
+  const activeGroup = forcedGroup
+    ? forcedGroup
+    : obsMode
+    ? state.led.activeBracketGroup || "A"
+    : group;
+  const isPlayoffs = activeGroup === "PLAYOFFS";
   const groupMatches = state.matches.filter((m) => m.group === activeGroup);
 
   const u1 = groupMatches
@@ -48,6 +53,10 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
     .filter((m) => m.bracketSide === "LOWER" && m.round === 2)
     .sort((a, b) => a.slotIndex - b.slotIndex);
   const l3 = groupMatches.filter((m) => m.bracketSide === "LOWER" && m.round === 3);
+  const gfMatch = groupMatches.find((m) => m.bracketSide === "GRAND_FINAL");
+  const isSingleElim = isPlayoffs
+    ? l1.length === 0 && l2.length === 0 && l3.length === 0
+    : format === "SE";
 
   // Exact node coordinates for SVG tree connectors
   const u1Y = [24, 134, 244, 354];
@@ -198,22 +207,24 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
           </div>
 
           <div className="relative flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl bg-black/40 p-1 border border-white/10">
-              {groups.map((g) => (
-                <button
-                  key={g}
-                  type="button"
-                  onClick={() => setGroup(g)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition ${
-                    activeGroup === g
-                      ? "bg-[var(--accent-primary)] text-white shadow"
-                      : "text-veloce-muted hover:text-white"
-                  }`}
-                >
-                  Bảng {g}
-                </button>
-              ))}
-            </div>
+            {!forcedGroup && (
+              <div className="inline-flex rounded-xl bg-black/40 p-1 border border-white/10">
+                {groups.map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setGroup(g)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition ${
+                      activeGroup === g
+                        ? "bg-[var(--accent-primary)] text-white shadow"
+                        : "text-veloce-muted hover:text-white"
+                    }`}
+                  >
+                    Bảng {g}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="inline-flex items-center gap-1 bg-black/40 p-1 rounded-xl border border-white/10">
               <button
@@ -243,9 +254,10 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
                 apiPost("/api/led", { ...state.led, activeBracketGroup: activeGroup })
               }
               className="tactical-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
-              title="Đẩy bảng này lên OBS & Màn hình LED"
+              title="Đẩy nhánh này lên OBS & Màn hình LED"
             >
-              <Tv className="w-4 h-4" /> Chiếu Bảng {activeGroup} lên OBS/LED
+              <Tv className="w-4 h-4" />{" "}
+              {isPlayoffs ? "Chiếu Playoffs lên OBS/LED" : `Chiếu Bảng ${activeGroup} lên OBS/LED`}
             </button>
 
             <button
@@ -267,8 +279,8 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
           className={`font-display text-sm font-bold tracking-[0.16em] uppercase ${theme.accentText} mb-2`}
         >
           {isSingleElim
-            ? `NHÁNH LOẠI TRỰC TIẾP (${theme.shortName}) — BẢNG ${activeGroup}`
-            : `NHÁNH THẮNG (UPPER BRACKET · ${theme.shortName}) — BẢNG ${activeGroup}`}
+            ? `NHÁNH LOẠI TRỰC TIẾP (${theme.shortName}) — ${isPlayoffs ? "PLAYOFFS" : `BẢNG ${activeGroup}`}`
+            : `NHÁNH THẮNG (UPPER BRACKET · ${theme.shortName}) — ${isPlayoffs ? "PLAYOFFS" : `BẢNG ${activeGroup}`}`}
         </div>
         <div
           style={{
@@ -287,56 +299,61 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
           >
             {/* SVG Connector Lines */}
             <svg width={960} height={465} className="absolute inset-0 pointer-events-none">
-              {[0, 1].map((i) => (
-                <path
-                  key={`u12-a-${i}`}
-                  d={connectorPath(
-                    colX(0) + CARD_W,
-                    u1Y[i] + CARD_H / 2,
-                    colX(1),
-                    u2Y[0] + CARD_H / 2
-                  )}
-                  fill="none"
-                  stroke={theme.svgStroke}
-                  strokeOpacity="0.65"
-                  strokeWidth="2.5"
-                />
-              ))}
-              {[2, 3].map((i) => (
-                <path
-                  key={`u12-b-${i}`}
-                  d={connectorPath(
-                    colX(0) + CARD_W,
-                    u1Y[i] + CARD_H / 2,
-                    colX(1),
-                    u2Y[1] + CARD_H / 2
-                  )}
-                  fill="none"
-                  stroke={theme.svgStroke}
-                  strokeOpacity="0.65"
-                  strokeWidth="2.5"
-                />
-              ))}
-              {[0, 1].map((i) => (
-                <path
-                  key={`u23-${i}`}
-                  d={connectorPath(
-                    colX(1) + CARD_W,
-                    u2Y[i] + CARD_H / 2,
-                    colX(2),
-                    u3Y[0] + CARD_H / 2
-                  )}
-                  fill="none"
-                  stroke={theme.svgStrokeAlt}
-                  strokeOpacity="0.85"
-                  strokeWidth="2.5"
-                />
-              ))}
+              {u1.length > 0 &&
+                [0, 1].map((i) => (
+                  <path
+                    key={`u12-a-${i}`}
+                    d={connectorPath(
+                      colX(0) + CARD_W,
+                      u1Y[i] + CARD_H / 2,
+                      colX(1),
+                      u2Y[0] + CARD_H / 2
+                    )}
+                    fill="none"
+                    stroke={theme.svgStroke}
+                    strokeOpacity="0.65"
+                    strokeWidth="2.5"
+                  />
+                ))}
+              {u1.length > 2 &&
+                [2, 3].map((i) => (
+                  <path
+                    key={`u12-b-${i}`}
+                    d={connectorPath(
+                      colX(0) + CARD_W,
+                      u1Y[i] + CARD_H / 2,
+                      colX(1),
+                      u2Y[1] + CARD_H / 2
+                    )}
+                    fill="none"
+                    stroke={theme.svgStroke}
+                    strokeOpacity="0.65"
+                    strokeWidth="2.5"
+                  />
+                ))}
+              {u2.length > 0 &&
+                [0, 1].map((i) => (
+                  <path
+                    key={`u23-${i}`}
+                    d={connectorPath(
+                      colX(1) + CARD_W,
+                      u2Y[i] + CARD_H / 2,
+                      colX(2),
+                      u3Y[0] + CARD_H / 2
+                    )}
+                    fill="none"
+                    stroke={theme.svgStrokeAlt}
+                    strokeOpacity="0.85"
+                    strokeWidth="2.5"
+                  />
+                ))}
             </svg>
 
             {u1.map((m, i) => renderNode(m, colX(0), u1Y[i] ?? 24 + i * 110, "primary"))}
             {u2.map((m, i) => renderNode(m, colX(1), u2Y[i] ?? 79 + i * 220, "primary"))}
-            {u3.map((m) => renderNode(m, colX(2), u3Y[0], "primary"))}
+            {u3.length > 0
+              ? u3.map((m) => renderNode(m, colX(2), u3Y[0], "primary"))
+              : gfMatch && renderNode(gfMatch, colX(2), u3Y[0], "primary")}
           </div>
         </div>
       </div>
@@ -345,7 +362,7 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
       {!obsMode && !isSingleElim && (l1.length > 0 || l2.length > 0 || l3.length > 0) && (
         <div className="hud-card rounded-3xl p-5 overflow-x-auto">
           <div className="font-display text-sm font-bold tracking-[0.16em] uppercase text-amber-300 mb-2">
-            NHÁNH THUA (LOWER BRACKET) — BẢNG {activeGroup}
+            NHÁNH THUA (LOWER BRACKET) — {isPlayoffs ? "PLAYOFFS" : `BẢNG ${activeGroup}`}
           </div>
           <div style={{ width: 960 * zoom, height: 270 * zoom }}>
             <div
@@ -358,42 +375,79 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
               className="relative"
             >
               <svg width={960} height={270} className="absolute inset-0 pointer-events-none">
-                {[0, 1].map((i) => (
-                  <path
-                    key={`l12-${i}`}
-                    d={connectorPath(
-                      colX(0) + CARD_W,
-                      l1Y[i] + CARD_H / 2,
-                      colX(1),
-                      l2Y[i] + CARD_H / 2
-                    )}
-                    fill="none"
-                    stroke="#F59E0B"
-                    strokeOpacity="0.55"
-                    strokeWidth="2.5"
-                  />
-                ))}
-                {[0, 1].map((i) => (
-                  <path
-                    key={`l23-${i}`}
-                    d={connectorPath(
-                      colX(1) + CARD_W,
-                      l2Y[i] + CARD_H / 2,
-                      colX(2),
-                      l3Y[0] + CARD_H / 2
-                    )}
-                    fill="none"
-                    stroke="#F59E0B"
-                    strokeOpacity="0.8"
-                    strokeWidth="2.5"
-                  />
-                ))}
+                {l2.length > 0 ? (
+                  <>
+                    {[0, 1].map((i) => (
+                      <path
+                        key={`l12-${i}`}
+                        d={connectorPath(
+                          colX(0) + CARD_W,
+                          l1Y[i] + CARD_H / 2,
+                          colX(1),
+                          l2Y[i] + CARD_H / 2
+                        )}
+                        fill="none"
+                        stroke="#F59E0B"
+                        strokeOpacity="0.55"
+                        strokeWidth="2.5"
+                      />
+                    ))}
+                    {[0, 1].map((i) => (
+                      <path
+                        key={`l23-${i}`}
+                        d={connectorPath(
+                          colX(1) + CARD_W,
+                          l2Y[i] + CARD_H / 2,
+                          colX(2),
+                          l3Y[0] + CARD_H / 2
+                        )}
+                        fill="none"
+                        stroke="#F59E0B"
+                        strokeOpacity="0.8"
+                        strokeWidth="2.5"
+                      />
+                    ))}
+                  </>
+                ) : (
+                  l1.length > 0 &&
+                  l3.length > 0 && (
+                    <path
+                      d={connectorPath(
+                        colX(0) + CARD_W,
+                        l1Y[0] + CARD_H / 2,
+                        colX(2),
+                        l3Y[0] + CARD_H / 2
+                      )}
+                      fill="none"
+                      stroke="#F59E0B"
+                      strokeOpacity="0.8"
+                      strokeWidth="2.5"
+                    />
+                  )
+                )}
               </svg>
 
               {l1.map((m, i) => renderNode(m, colX(0), l1Y[i], "lower"))}
               {l2.map((m, i) => renderNode(m, colX(1), l2Y[i], "lower"))}
               {l3.map((m) => renderNode(m, colX(2), l3Y[0], "lower"))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* GRAND FINAL CHAMPIONSHIP CARD (DE / Page Playoff DE) */}
+      {!obsMode && gfMatch && u3.length > 0 && (
+        <div className="hud-card-active rounded-3xl p-5 border-amber-400/50 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-display text-sm font-bold tracking-[0.16em] uppercase text-amber-300">
+              ★ CHUNG KẾT TỔNG (GRAND FINAL · BO{gfMatch.bestOf})
+            </div>
+            <span className="text-[11px] font-mono text-veloce-muted">
+              Bấm vào thẻ trận đấu để nhập tỉ số &amp; tìm Nhà Vô Địch
+            </span>
+          </div>
+          <div className="relative h-[106px]">
+            {renderNode(gfMatch, 0, 8, "primary")}
           </div>
         </div>
       )}

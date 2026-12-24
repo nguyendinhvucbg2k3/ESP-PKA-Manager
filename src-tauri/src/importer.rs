@@ -1000,9 +1000,261 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
         proof_image: None,
         updated_by: None,
         map_scores: Vec::new(),
-            picked_heroes_a: Vec::new(),
-            picked_heroes_b: Vec::new(),
+        picked_heroes_a: Vec::new(),
+        picked_heroes_b: Vec::new(),
     });
 
     matches
+}
+
+fn make_playoff_node(
+    id: &str,
+    code: &str,
+    bracket_side: &str,
+    round: u32,
+    slot_index: u32,
+    round_label: &str,
+    team_a_id: Option<String>,
+    team_b_id: Option<String>,
+    best_of: u32,
+    next_win: Option<(&str, &str)>,
+    next_lose: Option<(&str, &str)>,
+) -> MatchNode {
+    MatchNode {
+        id: id.to_string(),
+        code: code.to_string(),
+        group: "PLAYOFFS".to_string(),
+        bracket_side: bracket_side.to_string(),
+        round,
+        slot_index,
+        round_label: round_label.to_string(),
+        team_a_id,
+        team_b_id,
+        score_a: 0,
+        score_b: 0,
+        best_of,
+        status: "SCHEDULED".to_string(),
+        seat_code: Some("MAIN STAGE".to_string()),
+        scheduled_time: "PLAYOFFS".to_string(),
+        winner_id: None,
+        next_win_match_id: next_win.map(|(m, _)| m.to_string()),
+        next_win_slot: next_win.map(|(_, s)| s.to_string()),
+        next_lose_match_id: next_lose.map(|(m, _)| m.to_string()),
+        next_lose_slot: next_lose.map(|(_, s)| s.to_string()),
+        proof_image: None,
+        updated_by: None,
+        map_scores: Vec::new(),
+        picked_heroes_a: Vec::new(),
+        picked_heroes_b: Vec::new(),
+    }
+}
+
+/// Builds a complete Stage 2 Playoff bracket (`group = "PLAYOFFS"`) from pre-seeded team IDs.
+/// Supports:
+/// - 4 teams: "SE" (2 SF -> GF), "DE" (2 UB SF -> UB Final + LB R1 -> LB Final -> GF),
+///            "PAGE_DE" (AoV ĐTDV style: #1 vs #2 UB Final, #3 vs #4 LB R1 -> LB Final -> GF)
+/// - 8 teams: "SE" (4 QF -> 2 SF -> GF), "DE" (4 UB QF -> 2 UB SF -> UB Final + 2 LB R1 -> 2 LB R2 -> LB Final -> GF)
+pub fn build_playoff_matches(
+    seeded_team_ids: &[String],
+    playoff_format: &str,
+    default_bo: u32,
+    final_bo: u32,
+) -> Vec<MatchNode> {
+    let bo = default_bo.clamp(1, 7);
+    let f_bo = final_bo.clamp(1, 7);
+    let fmt = playoff_format.trim().to_uppercase();
+    let get = |idx: usize| -> Option<String> { seeded_team_ids.get(idx).cloned() };
+    let mut out = Vec::new();
+
+    if seeded_team_ids.len() <= 4 {
+        if fmt == "SE" {
+            // 4-team Single Elimination: 2 Semifinals (round 2) -> Grand Final (round 3)
+            out.push(make_playoff_node(
+                "po-u2-1", "PO-SF1", "UPPER", 2, 0, "Bán kết 1 (Playoffs)",
+                get(0), get(1), bo, Some(("po-gf", "A")), None,
+            ));
+            out.push(make_playoff_node(
+                "po-u2-2", "PO-SF2", "UPPER", 2, 1, "Bán kết 2 (Playoffs)",
+                get(2), get(3), bo, Some(("po-gf", "B")), None,
+            ));
+            out.push(make_playoff_node(
+                "po-gf", "PO-GF", "GRAND_FINAL", 3, 0, &format!("Chung kết Tổng (BO{})", f_bo),
+                None, None, f_bo, None, None,
+            ));
+        } else if fmt == "PAGE_DE" {
+            // 4-team Page Playoff (ĐTDV / AoV): #1 vs #2 (UB Final), #3 vs #4 (LB R1) -> LB Final -> Grand Final
+            out.push(make_playoff_node(
+                "po-u3-1", "PO-UBF", "UPPER", 3, 0, "Chung kết Nhánh Thắng (#1 vs #2)",
+                get(0), get(1), bo, Some(("po-gf", "A")), Some(("po-l3-1", "A")),
+            ));
+            out.push(make_playoff_node(
+                "po-l1-1", "PO-LB1", "LOWER", 1, 0, "Vòng 1 Nhánh Thua (#3 vs #4)",
+                get(2), get(3), bo, Some(("po-l3-1", "B")), None,
+            ));
+            out.push(make_playoff_node(
+                "po-l3-1", "PO-LBF", "LOWER", 3, 0, "Chung kết Nhánh Thua",
+                None, None, bo, Some(("po-gf", "B")), None,
+            ));
+            out.push(make_playoff_node(
+                "po-gf", "PO-GF", "GRAND_FINAL", 4, 0, &format!("Chung kết Tổng (BO{})", f_bo),
+                None, None, f_bo, None, None,
+            ));
+        } else {
+            // 4-team Classic Double Elimination
+            out.push(make_playoff_node(
+                "po-u2-1", "PO-UBSF1", "UPPER", 2, 0, "Bán kết Nhánh Thắng 1",
+                get(0), get(1), bo, Some(("po-u3-1", "A")), Some(("po-l1-1", "A")),
+            ));
+            out.push(make_playoff_node(
+                "po-u2-2", "PO-UBSF2", "UPPER", 2, 1, "Bán kết Nhánh Thắng 2",
+                get(2), get(3), bo, Some(("po-u3-1", "B")), Some(("po-l1-1", "B")),
+            ));
+            out.push(make_playoff_node(
+                "po-u3-1", "PO-UBF", "UPPER", 3, 0, "Chung kết Nhánh Thắng",
+                None, None, bo, Some(("po-gf", "A")), Some(("po-l3-1", "A")),
+            ));
+            out.push(make_playoff_node(
+                "po-l1-1", "PO-LB1", "LOWER", 1, 0, "Vòng 1 Nhánh Thua",
+                None, None, bo, Some(("po-l3-1", "B")), None,
+            ));
+            out.push(make_playoff_node(
+                "po-l3-1", "PO-LBF", "LOWER", 3, 0, "Chung kết Nhánh Thua",
+                None, None, bo, Some(("po-gf", "B")), None,
+            ));
+            out.push(make_playoff_node(
+                "po-gf", "PO-GF", "GRAND_FINAL", 4, 0, &format!("Chung kết Tổng (BO{})", f_bo),
+                None, None, f_bo, None, None,
+            ));
+        }
+        return out;
+    }
+
+    // 8-team Playoff Bracket (SE or DE)
+    if fmt == "SE" {
+        for i in 0..4usize {
+            let m_idx = i + 1;
+            let next_sf = if i < 2 { "po-u2-1" } else { "po-u2-2" };
+            let slot = if i % 2 == 0 { "A" } else { "B" };
+            out.push(make_playoff_node(
+                &format!("po-u1-{}", m_idx),
+                &format!("PO-QF{}", m_idx),
+                "UPPER",
+                1,
+                i as u32,
+                &format!("Tứ kết {} (Playoffs)", m_idx),
+                get(i * 2),
+                get(i * 2 + 1),
+                bo,
+                Some((next_sf, slot)),
+                None,
+            ));
+        }
+        for i in 0..2usize {
+            let m_idx = i + 1;
+            let slot = if i == 0 { "A" } else { "B" };
+            out.push(make_playoff_node(
+                &format!("po-u2-{}", m_idx),
+                &format!("PO-SF{}", m_idx),
+                "UPPER",
+                2,
+                i as u32,
+                &format!("Bán kết {} (Playoffs)", m_idx),
+                None,
+                None,
+                bo,
+                Some(("po-gf", slot)),
+                None,
+            ));
+        }
+        out.push(make_playoff_node(
+            "po-gf", "PO-GF", "GRAND_FINAL", 3, 0, &format!("Chung kết Tổng (BO{})", f_bo),
+            None, None, f_bo, None, None,
+        ));
+    } else {
+        // 8-team Double Elimination
+        for i in 0..4usize {
+            let m_idx = i + 1;
+            let next_ub = if i < 2 { "po-u2-1" } else { "po-u2-2" };
+            let next_lb = if i < 2 { "po-l1-1" } else { "po-l1-2" };
+            let slot = if i % 2 == 0 { "A" } else { "B" };
+            out.push(make_playoff_node(
+                &format!("po-u1-{}", m_idx),
+                &format!("PO-UB1-0{}", m_idx),
+                "UPPER",
+                1,
+                i as u32,
+                &format!("Tứ kết Nhánh Thắng {}", m_idx),
+                get(i * 2),
+                get(i * 2 + 1),
+                bo,
+                Some((next_ub, slot)),
+                Some((next_lb, slot)),
+            ));
+        }
+        for i in 0..2usize {
+            let m_idx = i + 1;
+            let slot = if i == 0 { "A" } else { "B" };
+            let drop_lb = if i == 0 { "po-l2-2" } else { "po-l2-1" }; // cross-drop to avoid rematches
+            out.push(make_playoff_node(
+                &format!("po-u2-{}", m_idx),
+                &format!("PO-UB2-0{}", m_idx),
+                "UPPER",
+                2,
+                i as u32,
+                &format!("Bán kết Nhánh Thắng {}", m_idx),
+                None,
+                None,
+                bo,
+                Some(("po-u3-1", slot)),
+                Some((drop_lb, "A")),
+            ));
+        }
+        out.push(make_playoff_node(
+            "po-u3-1", "PO-UBF", "UPPER", 3, 0, "Chung kết Nhánh Thắng",
+            None, None, bo, Some(("po-gf", "A")), Some(("po-l3-1", "A")),
+        ));
+        for i in 0..2usize {
+            let m_idx = i + 1;
+            out.push(make_playoff_node(
+                &format!("po-l1-{}", m_idx),
+                &format!("PO-LB1-0{}", m_idx),
+                "LOWER",
+                1,
+                i as u32,
+                &format!("Vòng 1 Nhánh Thua {}", m_idx),
+                None,
+                None,
+                bo,
+                Some((if i == 0 { "po-l2-1" } else { "po-l2-2" }, "B")),
+                None,
+            ));
+        }
+        for i in 0..2usize {
+            let m_idx = i + 1;
+            let slot = if i == 0 { "A" } else { "B" };
+            out.push(make_playoff_node(
+                &format!("po-l2-{}", m_idx),
+                &format!("PO-LB2-0{}", m_idx),
+                "LOWER",
+                2,
+                i as u32,
+                &format!("Tứ kết Nhánh Thua {}", m_idx),
+                None,
+                None,
+                bo,
+                Some(("po-l3-1", slot)),
+                None,
+            ));
+        }
+        out.push(make_playoff_node(
+            "po-l3-1", "PO-LBF", "LOWER", 3, 0, "Chung kết Nhánh Thua",
+            None, None, bo, Some(("po-gf", "B")), None,
+        ));
+        out.push(make_playoff_node(
+            "po-gf", "PO-GF", "GRAND_FINAL", 4, 0, &format!("Chung kết Tổng (BO{})", f_bo),
+            None, None, f_bo, None, None,
+        ));
+    }
+
+    out
 }

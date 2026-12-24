@@ -3,8 +3,8 @@ use crate::db::{
     get_turso_status, is_turso_configured, record_checkin_sqlite, save_state, turso_save_state,
 };
 use crate::importer::{
-    fetch_google_sheet_csv, generate_next_swiss_round, parse_registration_csv,
-    rebuild_matches_for_format, run_smart_random_draw,
+    build_playoff_matches, fetch_google_sheet_csv, generate_next_swiss_round,
+    parse_registration_csv, rebuild_matches_for_format, run_smart_random_draw,
 };
 use crate::models::*;
 use crate::network::{
@@ -3066,6 +3066,163 @@ async fn sync_tft_players_count_handler(
     Json(json!({ "ok": true, "playerCount": final_count }))
 }
 
+/* ==================== STAGE 2 TRANSITION: GROUP STAGE -> PLAYOFFS & TFT TOP 8 FINALS ==================== */
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdvancePlayoffsReq {
+    team_ids: Vec<String>,
+    playoff_format: Option<String>, // "DE" | "SE" | "PAGE_DE"
+    default_bo: Option<u32>,
+    final_bo: Option<u32>,
+}
+
+async fn advance_playoffs_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<AdvancePlayoffsReq>,
+) -> Json<Value> {
+    if req.team_ids.len() < 2 {
+        return Json(json!({
+            "ok": false,
+            "message": "Cần ít nhất 2 đội đủ điều kiện để khởi tạo nhánh Playoffs."
+        }));
+    }
+
+    let (po_count, po_fmt) = {
+        let mut guard = shared.app.write().unwrap();
+        let fmt = req
+            .playoff_format
+            .unwrap_or_else(|| "DE".to_string())
+            .to_uppercase();
+        let bo = req.default_bo.unwrap_or(guard.config.default_bo.max(3));
+        let final_bo = req.final_bo.unwrap_or(if guard.config.discipline.eq_ignore_ascii_case("LIEN_QUAN") { 7 } else { 5 });
+
+        // Preserve 100% of Stage 1 matches; replace only PLAYOFFS matches
+        guard.matches.retain(|m| m.group != "PLAYOFFS");
+        let po_matches = build_playoff_matches(&req.team_ids, &fmt, bo, final_bo);
+        let added = po_matches.len();
+        guard.matches.extend(po_matches);
+
+        // Focus LED / OBS bracket view on PLAYOFFS automatically
+        guard.led.active_bracket_group = "PLAYOFFS".to_string();
+
+        let disc = guard.config.discipline.clone();
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Producer,
+            "CHUYỂN SANG PLAYOFFS",
+            &format!("{} ({} đội)", fmt, req.team_ids.len()),
+            &format!(
+                "Chốt Vòng bảng {} -> khởi tạo {} trận Playoffs ({}, BO{} / CK BO{}), giữ nguyên lịch sử Vòng bảng",
+                disc, added, fmt, bo, final_bo
+            ),
+            None,
+        );
+        (added, fmt)
+    };
+
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "playoffMatches": po_count, "playoffFormat": po_fmt }))
+}
+
+async fn reset_playoffs_handler(State(shared): State<Arc<SharedServerState>>) -> Json<Value> {
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.matches.retain(|m| m.group != "PLAYOFFS");
+        if guard.led.active_bracket_group == "PLAYOFFS" {
+            guard.led.active_bracket_group = "A".to_string();
+        }
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Producer,
+            "ĐẶT LẠI PLAYOFFS",
+            "PLAYOFFS",
+            "Đã xóa nhánh Playoffs hiện tại (giữ nguyên toàn bộ kết quả Vòng bảng)",
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TftAdvanceFinalsReq {
+    player_ids: Vec<String>,
+    reset_points: Option<bool>,
+    checkmate_threshold: Option<u32>,
+}
+
+async fn tft_advance_finals_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<TftAdvanceFinalsReq>,
+) -> Json<Value> {
+    if req.player_ids.is_empty() {
+        return Json(json!({ "ok": false, "message": "Chưa chọn danh sách kỳ thủ vào Chung kết." }));
+    }
+    let final_count = {
+        let mut guard = shared.app.write().unwrap();
+        let reset_pts = req.reset_points.unwrap_or(true);
+        let threshold = req.checkmate_threshold.unwrap_or(20).clamp(10, 40);
+
+        let mut finalists: Vec<TftPlayer> = Vec::new();
+        for pid in req.player_ids.iter().take(8) {
+            if let Some(mut p) = guard.tft.players.iter().find(|x| &x.id == pid).cloned() {
+                if reset_pts {
+                    p.total_points = 0;
+                    p.top1_count = 0;
+                    p.top4_count = 0;
+                    p.placements.clear();
+                    p.checkmate_eligible = false;
+                    p.is_champion = false;
+                } else {
+                    p.checkmate_eligible = p.total_points >= threshold;
+                }
+                finalists.push(p);
+            }
+        }
+        if finalists.is_empty() {
+            return Json(json!({ "ok": false, "message": "Không tìm thấy kỳ thủ hợp lệ." }));
+        }
+
+        let ids: Vec<String> = finalists.iter().map(|p| p.id.clone()).collect();
+        let n = finalists.len();
+        guard.tft.players = finalists;
+        guard.tft.checkmate_enabled = true;
+        guard.tft.checkmate_threshold = threshold;
+        guard.tft.current_round = if reset_pts { 1 } else { guard.tft.current_round + 1 };
+        let r = guard.tft.current_round;
+        guard.tft.lobbies = vec![TftLobby {
+            id: format!("tft-finals-r{}-a", r),
+            name: format!("CHUNG KẾT TOP {} · Ván {}", n, r),
+            round: r,
+            player_ids: ids,
+            submitted: false,
+            placements: HashMap::new(),
+        }];
+        guard.config.format = "TFT_CHECKMATE_20".to_string();
+        guard.config.max_teams = n as u32;
+
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Producer,
+            "CHUYỂN CHUNG KẾT TFT",
+            &format!("Top {} · Checkmate {}đ", n, threshold),
+            &format!(
+                "Chốt Top {} vào Lobby Chung kết Checkmate {}đ (reset_points={})",
+                n, threshold, reset_pts
+            ),
+            None,
+        );
+        n
+    };
+
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "finalistCount": final_count }))
+}
+
 /// P0 Security Middleware: Enforces Bearer Session Token & RBAC tier on all protected API routes.
 async fn require_auth_middleware(
     State(shared): State<Arc<SharedServerState>>,
@@ -3156,6 +3313,9 @@ async fn require_auth_middleware(
     let producer_or_admin = path.starts_with("/api/tournament/")
         || path.starts_with("/api/teams")
         || path.starts_with("/api/tft/players")
+        || path.starts_with("/api/tft/advance-finals")
+        || path.starts_with("/api/bracket/advance-playoffs")
+        || path.starts_with("/api/bracket/playoffs")
         || path.starts_with("/api/import")
         || path.starts_with("/api/draw/")
         || path.starts_with("/api/deposits/")
@@ -3201,6 +3361,7 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         .route("/api/tft/players", post(create_tft_player_handler))
         .route("/api/tft/players/sync-count", post(sync_tft_players_count_handler))
         .route("/api/tft/players/{id}", put(update_tft_player_handler).delete(delete_tft_player_handler))
+        .route("/api/tft/advance-finals", post(tft_advance_finals_handler))
         .route("/api/google-form/config", post(save_google_form_config))
         .route("/api/google-form/create", post(create_google_form_via_factory))
         .route("/api/import", post(import_teams_handler))
@@ -3214,6 +3375,8 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         .route("/api/seats/{id}", post(update_seat))
         .route("/api/matches/{id}/score", post(update_match_score))
         .route("/api/bracket/swiss-next", post(swiss_next_round_handler))
+        .route("/api/bracket/advance-playoffs", post(advance_playoffs_handler))
+        .route("/api/bracket/playoffs", axum::routing::delete(reset_playoffs_handler))
         .route("/api/incidents", post(create_incident_handler))
         .route("/api/deposits/penalty", post(apply_penalty))
         .route("/api/deposits/toggle-paid", post(toggle_deposit_paid))
