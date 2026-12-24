@@ -352,6 +352,8 @@ pub struct TournamentConfig {
     pub teams_per_group: u32,
     pub default_bo: u32,
     pub deposit_per_team: i64,
+    #[serde(default)]
+    pub ruleset_config: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

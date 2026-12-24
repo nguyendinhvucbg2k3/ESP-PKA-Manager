@@ -250,6 +250,51 @@ export interface LiveDrawState {
   antiSameFaculty: boolean;
 }
 
+export interface TournamentRulesetConfig {
+  presetId?: string;
+  tier?: "INTERNATIONAL" | "REGIONAL" | "CHALLENGERS" | "COMMUNITY";
+  // AoV (Liên Quân Mobile)
+  globalBanPick?: boolean;
+  game7Mode?: "NORMAL_BP" | "ULTIMATE_BATTLE";
+  swissWinsToQualify?: number;
+  swissLossesToEliminate?: number;
+  swissDeciderBo?: number;
+  swissNoRematch?: boolean;
+  swissRegionProtection?: boolean;
+  deTeamSize?: 4 | 6 | 8;
+  seed1PickOpponent?: boolean;
+  rrLegs?: 1 | 2;
+  rrScoringMode?: "BO2_310" | "MATCH_POINTS" | "GAME_POINTS";
+  bountyHunterEnabled?: boolean;
+  bountyLeg?: 1 | 2;
+  advancePerGroup?: number;
+  thirdPlaceMatch?: boolean;
+  // TFT (Đấu Trường Chân Lý)
+  tftScoringScale?: "RIOT_8_1" | "LEGACY_10_0";
+  tftReseedMode?: "SNAKE_DRAFT" | "SWISS_RESEED" | "SNAKE_RESEED";
+  tftReseedInterval?: number;
+  tftCheckmateEnabled?: boolean;
+  tftCheckmateThreshold?: number;
+  tftCheckmateMaxGames?: number;
+  tftMaxGamesFallback?: "CHECK_HIGHEST_LAST" | "HIGHEST_TOTAL_POINTS";
+  tftConditionalFinals?: boolean;
+  tftCutSchedule?: string;
+  // VALORANT (VCT)
+  valVetoPriority?: "COIN_TOSS" | "SKIRMISH_1V1";
+  valUpperDoubleBan?: boolean;
+  valOvertimeWinBy2?: boolean;
+  valTacTimeoutReg?: number;
+  valTacTimeoutOt?: number;
+  valTacTimeoutSec?: number;
+  valAllowChronobreak?: boolean;
+  valSubgroupTiebreaker?: boolean;
+  valTripleElimByes?: number;
+  valMapPool?: string[];
+  // General
+  minAge?: number;
+  tiebreakerChain?: string[];
+}
+
 export interface TournamentConfig {
   id: string;
   clubName: string;
@@ -265,6 +310,7 @@ export interface TournamentConfig {
   teamsPerGroup: number;
   defaultBo: number;
   depositPerTeam: number;
+  rulesetConfig?: TournamentRulesetConfig;
 }
 
 export interface MetaStat {

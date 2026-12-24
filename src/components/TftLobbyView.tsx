@@ -4,6 +4,7 @@ import { Account, AppState, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
 import { useExternalLink } from "./ExternalLinkGuard";
 import { LiveStatusPill, TacticalOptic } from "./fragma/TacticalGlass";
+import { getFormatDefinition, sortTftPlayersOfficial } from "../engine/tournamentRules";
 
 interface Props {
   state: AppState;
@@ -15,6 +16,9 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
   const { openExternal } = useExternalLink();
   const tft = state.tft;
   const canOps = canDo(user, "OPS_CORE");
+  const activeFmt = getFormatDefinition("TFT", state.config.format);
+  const ruleset = { ...activeFmt.defaultRuleset, ...(state.config.rulesetConfig || {}) };
+  const sortedPlayers = sortTftPlayersOfficial(tft.players);
   // Local draft placements per lobby: lobbyId -> { playerId -> rank 1..8 }
   const [drafts, setDrafts] = useState<Record<string, Record<string, number>>>({});
   const [msg, setMsg] = useState<string | null>(null);
@@ -86,7 +90,7 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
           </div>
 
           <div className="space-y-1.5">
-            {tft.players.slice(0, 8).map((p, idx) => (
+            {sortedPlayers.slice(0, 8).map((p, idx) => (
               <div
                 key={p.id}
                 className={`flex items-center justify-between px-4 py-2.5 rounded-2xl border ${
@@ -147,17 +151,34 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
       <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <TacticalOptic accent="rgba(245, 158, 11, 0.22)" />
 
-        <div className="relative space-y-1">
+        <div className="relative space-y-1.5">
           <div className="text-[11px] font-mono font-bold text-amber-300 uppercase tracking-[0.2em]">
-            ĐẤU TRƯỜNG CHÂN LÝ (TFT) · CHUẨN RIOT ESPORTS (8-7-6-5-4-3-2-1)
+            TFT · {activeFmt.shortName} · RIOT 6-STEP TIE-BREAKER
           </div>
           <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
             <Crown className="w-6 h-6 text-amber-400" />
             Quản lý Lobby 8 người · Ván {tft.currentRound}
           </h1>
-          <p className="text-xs text-veloce-silver">
-            Chạm chọn hạng 1→8 cho từng tuyển thủ (tự chống trùng hạng) → Tự động cộng điểm, Reseed Snake Draft và xét luật Checkmate {tft.checkmateThreshold} điểm.
-          </p>
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <LiveStatusPill
+              tone="amber"
+              label="Thang điểm:"
+              value={ruleset.tftScoringScale === "LEGACY_10_0" ? "10→0" : "8-7-6-5-4-3-2-1"}
+            />
+            <LiveStatusPill
+              tone="neutral"
+              label="Reseed:"
+              value={`${ruleset.tftReseedMode || "SWISS_RESEED"} (mỗi ${ruleset.tftReseedInterval ?? 2} ván)`}
+            />
+            <LiveStatusPill
+              tone="rose"
+              label="Giới hạn:"
+              value={`Max ${ruleset.tftCheckmateMaxGames ?? 8} ván`}
+            />
+            {ruleset.tftConditionalFinals && (
+              <LiveStatusPill tone="emerald" value="Regional Finals Điều kiện kép" />
+            )}
+          </div>
         </div>
 
         <div className="relative flex flex-wrap items-center gap-2">
@@ -336,8 +357,8 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
-              {tft.players.map((p, idx) => {
-                const isCutLine = idx === 7 && tft.players.length > 8;
+              {sortedPlayers.map((p, idx) => {
+                const isCutLine = idx === 7 && sortedPlayers.length > 8;
                 const isTop8 = idx < 8;
                 const pct = Math.min(
                   100,

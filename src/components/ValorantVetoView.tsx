@@ -4,6 +4,7 @@ import { Account, AppState, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
 import { useExternalLink } from "./ExternalLinkGuard";
 import { LiveStatusPill, TacticalOptic } from "./fragma/TacticalGlass";
+import { getFormatDefinition } from "../engine/tournamentRules";
 
 interface Props {
   state: AppState;
@@ -15,6 +16,8 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
   const { openExternal } = useExternalLink();
   const veto = state.valorantVeto;
   const canOps = canDo(user, "OPS_CORE");
+  const activeFmt = getFormatDefinition("VALORANT", state.config.format);
+  const ruleset = { ...activeFmt.defaultRuleset, ...(state.config.rulesetConfig || {}) };
   const [teamA, setTeamA] = useState(veto.teamAName);
   const [teamB, setTeamB] = useState(veto.teamBName);
   const [bestOf, setBestOf] = useState(veto.bestOf);
@@ -44,18 +47,38 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
       {!obsMode && (
         <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <TacticalOptic accent="rgba(255, 70, 85, 0.24)" />
-          <div className="relative space-y-1">
+          <div className="relative space-y-1.5">
             <div className="text-[11px] font-mono font-bold text-[#FF4655] uppercase tracking-[0.2em]">
-              VALORANT TOURNAMENT MODULE · RIOT ID (NAME#TAG)
+              VALORANT · {activeFmt.shortName} · RIOT ID (NAME#TAG)
             </div>
             <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
               <Crosshair className="w-6 h-6 text-[#FF4655]" />
               Cấm / Chọn Bản đồ (Map Veto · BO{veto.bestOf})
             </h1>
-            <p className="text-xs text-veloce-silver">
-              Mọi thao tác BAN / PICK / Chọn phe Attack–Defense đồng bộ tức thì sang OBS Overlay (
-              <code className="text-rose-300 font-mono">/obs/veto</code>).
-            </p>
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <LiveStatusPill
+                tone="rose"
+                label="Ưu tiên Veto:"
+                value={
+                  ruleset.valVetoPriority === "SKIRMISH_1V1"
+                    ? "1v1 Skirmish (FT5, tắt kỹ năng)"
+                    : "Hạt giống / Tung đồng xu"
+                }
+              />
+              <LiveStatusPill
+                tone="neutral"
+                label="Timeout:"
+                value={`${ruleset.valTacTimeoutReg ?? 2}×${ruleset.valTacTimeoutSec ?? 60}s + ${
+                  ruleset.valTacTimeoutOt ?? 1
+                } OT`}
+              />
+              {ruleset.valUpperDoubleBan && (
+                <LiveStatusPill tone="amber" value="Upper 2-Ban (BO5 GF)" />
+              )}
+              {ruleset.valAllowChronobreak && (
+                <LiveStatusPill tone="emerald" value="Chronobreak Ready" />
+              )}
+            </div>
           </div>
 
           <div className="relative flex flex-wrap items-center gap-2">

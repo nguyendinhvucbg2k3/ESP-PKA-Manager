@@ -26,9 +26,11 @@ import {
   PanelLeftOpen,
   Users,
   Swords,
+  Sliders,
 } from "lucide-react";
 import { Account, AppState, TIER_STYLE, canDo } from "./types";
 import { getGameTheme } from "./theme";
+import { getFormatDefinition } from "./engine/tournamentRules";
 import {
   LiveStatusPill,
   SlidingDisciplineSwitch,
@@ -47,6 +49,7 @@ import {
   pingCloudHealth,
   setConnectionMode,
 } from "./api";
+import { TournamentSetupView } from "./components/TournamentSetupView";
 import { SetupAndDrawView } from "./components/SetupAndDrawView";
 import { FormatCompetitionView } from "./components/FormatCompetitionView";
 import { SeatingMapView, TeamsAndQrAuditView } from "./components/SeatingAndQrView";
@@ -65,6 +68,7 @@ import { useExternalLink } from "./components/ExternalLinkGuard";
 
 type TabId =
   | "overview"
+  | "tournament-setup"
   | "setup-draw"
   | "bracket"
   | "valorant-veto"
@@ -79,7 +83,8 @@ type TabId =
 
 const TAB_TITLES: Record<TabId, string> = {
   overview: "Tổng quan Giải đấu",
-  "setup-draw": "Google Form · Kê khai · Bốc thăm",
+  "tournament-setup": "Thiết lập Giải đấu & Thể thức",
+  "setup-draw": "Google Form · Import · Bốc thăm",
   bracket: "Nhánh đấu & Bảng đấu",
   "valorant-veto": "VALORANT Map Veto Studio",
   "tft-lobby": "TFT Lobby 8 người & Checkmate",
@@ -616,8 +621,14 @@ export function App() {
           <LayoutDashboard className="w-4 h-4 text-[var(--accent-secondary)]" />
         )}
         {navBtn(
+          "tournament-setup",
+          "Thiết lập Giải đấu",
+          <Sliders className="w-4 h-4 text-amber-300" />,
+          getFormatDefinition(discipline, state.config.format).shortName
+        )}
+        {navBtn(
           "setup-draw",
-          "Google Form · Kê khai · Bốc thăm",
+          "Google Form · Import · Bốc thăm",
           <FileSpreadsheet className="w-4 h-4 text-amber-400" />
         )}
 
@@ -631,13 +642,7 @@ export function App() {
         ) : (
           navBtn(
             "bracket",
-            state.config.format === "RR" || state.config.format === "ROUND_ROBIN"
-              ? "Vòng bảng Tính điểm (RR)"
-              : state.config.format === "SWISS"
-              ? "Bảng đấu Thụy Sĩ (Swiss)"
-              : state.config.format === "SE"
-              ? "Loại trực tiếp (SE)"
-              : "Nhánh đấu Sơ đồ Cây (DE)",
+            getFormatDefinition(discipline, state.config.format).shortName,
             <GitBranch className="w-4 h-4 text-[var(--accent-secondary)]" />,
             `${doneMatches}/${state.matches.length}`
           )
@@ -1034,6 +1039,16 @@ export function App() {
                   <FormatCompetitionView state={state} user={currentUser} />
                 )}
               </div>
+            )}
+
+            {activeTab === "tournament-setup" && (
+              <TournamentSetupView
+                state={state}
+                user={currentUser}
+                onSavedJump={() =>
+                  selectTab(discipline === "TFT" ? "tft-lobby" : "bracket")
+                }
+              />
             )}
 
             {activeTab === "setup-draw" && (

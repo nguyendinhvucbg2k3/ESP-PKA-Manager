@@ -699,12 +699,32 @@ async fn setup_tournament(
                 t.deposit_paid = cfg.deposit_per_team;
             }
         }
-        guard.matches = rebuild_matches_for_format(&guard.teams, cfg.group_count, cfg.default_bo, &cfg.format);
+        // Sync TFT checkmate threshold/flag if rulesetConfig provides them
+        if let Some(ref rs) = cfg.ruleset_config {
+            if let Some(en) = rs.get("tftCheckmateEnabled").and_then(|v| v.as_bool()) {
+                guard.tft.checkmate_enabled = en;
+            }
+            if let Some(th) = rs.get("tftCheckmateThreshold").and_then(|v| v.as_u64()) {
+                guard.tft.checkmate_threshold = th as u32;
+            }
+            let cm_en = guard.tft.checkmate_enabled;
+            let cm_th = guard.tft.checkmate_threshold;
+            for p in &mut guard.tft.players {
+                p.checkmate_eligible = cm_en && p.total_points >= cm_th;
+            }
+        }
+        let fmt_upper = cfg.format.to_uppercase();
+        let base_format = match fmt_upper.as_str() {
+            "RR_TO_SE" | "RR_TO_DE" | "ROUND_ROBIN" => "RR",
+            "GSL_TO_DE" | "TRIPLE_ELIM" => "DE",
+            other => other,
+        };
+        guard.matches = rebuild_matches_for_format(&guard.teams, cfg.group_count, cfg.default_bo, base_format);
         push_audit(
             &mut guard,
             "Admin/Producer",
             RoleTier::Admin,
-            "KÊ KHAI THÔNG TIN GIẢI",
+            "THIẾT LẬP GIẢI ĐẤU",
             &cfg.name,
             &format!(
                 "{} · {} bảng · {}+{} người · Thể thức {}",

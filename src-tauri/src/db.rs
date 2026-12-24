@@ -499,6 +499,7 @@ pub fn create_seed_state() -> AppState {
             teams_per_group: 8,
             default_bo: 3,
             deposit_per_team: 200000,
+            ruleset_config: None,
         },
         accounts,
         recovery_requests: Vec::new(),
