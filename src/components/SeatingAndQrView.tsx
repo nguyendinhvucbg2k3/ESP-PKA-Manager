@@ -216,42 +216,47 @@ export function TeamsAndQrAuditView({ state }: Props) {
 
   return (
     <div className="space-y-5">
-      <div className="hud-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2">
-            <QrCode className="w-6 h-6 text-veloce-cyan" />
+      <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-wrap items-center justify-between gap-4">
+        <TacticalOptic accent="rgba(16, 185, 129, 0.2)" />
+        <div className="relative space-y-1">
+          <div className="text-[11px] font-mono font-bold uppercase tracking-[0.2em] text-emerald-300">
+            TEAMS ROSTER · QR CHECK-IN · VENUE IP AUDIT
+          </div>
+          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
+            <QrCode className="w-6 h-6 text-emerald-400" />
             Đội tuyển, Thẻ QR Check-in (5+2) & Lịch sử IP nơi thi đấu
           </h1>
-          <p className="text-xs text-veloce-muted mt-1">
+          <p className="text-xs text-veloce-silver">
             Đã Check-in:{" "}
-            <span className="text-emerald-300 font-mono font-bold">
+            <span className="text-emerald-300 font-mono font-bold tabular-nums">
               {state.teams.filter((t) => t.checkedIn).length}/{state.teams.length} đội
             </span>{" "}
             · Mã QR chứa Deep-Link HTTPS có chữ ký bảo mật.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex flex-wrap items-center gap-2">
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm đội / mã bàn..."
-            className="bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white"
+            className="tactical-input rounded-xl px-3.5 py-2 text-sm"
           />
           <button
+            type="button"
             onClick={() => openExternal(`${getApiBase()}/checkin`, "Cổng Quét QR Check-in")}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-veloce-blue hover:bg-veloce-cyan text-white text-sm font-bold shadow-glow"
+            className="tactical-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold"
           >
             <ExternalLink className="w-4 h-4" /> Mở Cổng Quét QR
           </button>
         </div>
-      </div>
+      </section>
 
       {/* Teams Table */}
-      <div className="hud-card rounded-2xl overflow-hidden">
+      <div className="hud-card rounded-3xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-veloce-abyss/80 font-mono uppercase text-veloce-muted border-b border-white/10">
+            <thead className="bg-black/35 font-mono uppercase text-veloce-muted border-b border-white/10">
               <tr>
                 <th className="px-4 py-3">Mã</th>
                 <th className="px-4 py-3">Đội tuyển & Khoa</th>

@@ -61,10 +61,10 @@ export function QuickStartChecklist({ state, onJump, onOpenGuide }: QuickStartPr
   const doneCount = steps.filter((s) => s.done).length;
 
   return (
-    <div className="hud-card rounded-2xl p-5 border border-veloce-cyan/30 space-y-4">
+    <div className="hud-card rounded-3xl p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <span className="p-2 rounded-xl bg-veloce-blue/25 text-veloce-cyan">
+        <div className="flex items-center gap-3">
+          <span className="p-2.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent-secondary)]">
             <Sparkles className="w-4 h-4" />
           </span>
           <div>
@@ -78,14 +78,16 @@ export function QuickStartChecklist({ state, onJump, onOpenGuide }: QuickStartPr
         </div>
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={onOpenGuide}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-veloce-blue/25 hover:bg-veloce-blue text-veloce-cyan hover:text-white text-xs font-semibold transition"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent-soft)] hover:bg-[var(--accent-primary)] border border-[var(--accent-border)] text-white text-xs font-semibold transition"
           >
             <BookOpen className="w-3.5 h-3.5" /> Xem Hướng dẫn chi tiết
           </button>
           <button
+            type="button"
             onClick={() => setHidden(true)}
-            className="p-1.5 rounded-lg hover:bg-white/10 text-veloce-muted"
+            className="p-1.5 rounded-xl bg-white/5 hover:bg-white/12 border border-white/10 text-veloce-muted hover:text-white transition"
             title="Ẩn bảng khởi động nhanh"
           >
             <X className="w-4 h-4" />
@@ -97,8 +99,9 @@ export function QuickStartChecklist({ state, onJump, onOpenGuide }: QuickStartPr
         {steps.map((s) => (
           <button
             key={s.title}
+            type="button"
             onClick={s.action}
-            className="p-3.5 rounded-xl bg-veloce-abyss/80 hover:bg-veloce-panel/80 border border-white/10 hover:border-veloce-cyan/50 text-left transition group flex flex-col justify-between gap-2"
+            className="p-3.5 rounded-2xl bg-black/35 hover:bg-black/50 border border-white/[0.08] hover:border-[var(--accent-border)] text-left transition hover:-translate-y-0.5 group flex flex-col justify-between gap-2"
           >
             <div className="flex items-center justify-between">
               <span
@@ -109,7 +112,7 @@ export function QuickStartChecklist({ state, onJump, onOpenGuide }: QuickStartPr
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {s.done ? "Sẵn sàng" : "Cần thao tác"}
               </span>
-              <ChevronRight className="w-4 h-4 text-veloce-muted group-hover:text-veloce-cyan transition" />
+              <ChevronRight className="w-4 h-4 text-veloce-muted group-hover:text-[var(--accent-secondary)] transition" />
             </div>
             <div>
               <div className="text-xs font-bold text-white">{s.title}</div>
