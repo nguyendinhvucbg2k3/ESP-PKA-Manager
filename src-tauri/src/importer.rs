@@ -470,6 +470,8 @@ fn build_round_robin_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                         proof_image: None,
                         updated_by: None,
                         map_scores: Vec::new(),
+                        picked_heroes_a: Vec::new(),
+                        picked_heroes_b: Vec::new(),
                     });
                 }
             }
@@ -515,6 +517,8 @@ fn build_swiss_round1_matches(teams: &[Team], default_bo: u32) -> Vec<MatchNode>
             proof_image: None,
             updated_by: None,
             map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
         });
     }
     matches
@@ -629,6 +633,8 @@ pub fn generate_next_swiss_round(
                 proof_image: None,
                 updated_by: None,
                 map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
             });
         }
     }
@@ -673,6 +679,8 @@ fn build_single_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 proof_image: None,
                 updated_by: None,
                 map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
             });
         }
 
@@ -703,6 +711,8 @@ fn build_single_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 proof_image: None,
                 updated_by: None,
                 map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
             });
         }
 
@@ -731,6 +741,8 @@ fn build_single_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
             proof_image: None,
             updated_by: None,
             map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
         });
     }
 
@@ -758,6 +770,8 @@ fn build_single_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
         proof_image: None,
         updated_by: None,
         map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
     });
     matches
 }
@@ -802,6 +816,8 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 proof_image: None,
                 updated_by: None,
                 map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
             });
         }
 
@@ -832,6 +848,8 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 proof_image: None,
                 updated_by: None,
                 map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
             });
         }
 
@@ -860,6 +878,8 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
             proof_image: None,
             updated_by: None,
             map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
         });
 
         // Lower R1 (2 matches)
@@ -889,6 +909,8 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 proof_image: None,
                 updated_by: None,
                 map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
             });
         }
 
@@ -919,6 +941,8 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 proof_image: None,
                 updated_by: None,
                 map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
             });
         }
 
@@ -947,6 +971,8 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
             proof_image: None,
             updated_by: None,
             map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
         });
     }
 
@@ -974,6 +1000,8 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
         proof_image: None,
         updated_by: None,
         map_scores: Vec::new(),
+            picked_heroes_a: Vec::new(),
+            picked_heroes_b: Vec::new(),
     });
 
     matches

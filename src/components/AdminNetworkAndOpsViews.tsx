@@ -19,7 +19,7 @@ import {
   Check,
 } from "lucide-react";
 import { Account, AppState, RoleTier, TIER_STYLE, canDo } from "../types";
-import { apiDelete, apiGet, apiPost, apiPut, getApiBase, getPublicOrigin } from "../api";
+import { apiDelete, apiGet, apiPost, apiPut, getApiBase, getAuthHeaders, getPublicOrigin } from "../api";
 import { useExternalLink } from "./ExternalLinkGuard";
 import { TacticalOptic } from "./fragma/TacticalGlass";
 
@@ -528,7 +528,9 @@ export function AdminRbacView({ state, user }: Props) {
           <button
             disabled={!canAdmin}
             onClick={async () => {
-              const resp = await fetch(`${getApiBase()}/api/backup/export-json`);
+              const resp = await fetch(`${getApiBase()}/api/backup/export-json`, {
+                headers: getAuthHeaders(),
+              });
               const text = await resp.text();
               const blob = new Blob([text], { type: "application/json" });
               const url = URL.createObjectURL(blob);
@@ -914,7 +916,9 @@ export function DepositsDisputesTasksView({
         });
         if (saved.ok) setDepBanner(`✓ ${saved.message}`);
         // 2. Also trigger standard browser CSV download
-        const resp = await fetch(`${getApiBase()}/api/export/deposits.csv`);
+        const resp = await fetch(`${getApiBase()}/api/export/deposits.csv`, {
+          headers: getAuthHeaders(),
+        });
         const text = await resp.text();
         const blob = new Blob([text], { type: "text/csv;charset=utf-8;" });
         const url = URL.createObjectURL(blob);

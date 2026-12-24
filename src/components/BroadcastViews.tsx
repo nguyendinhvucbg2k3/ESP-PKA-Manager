@@ -419,12 +419,16 @@ export function BroadcastViews({ state, mode }: Props) {
             ))}
           </div>
         ) : isTft ? (
-          <div className="overflow-auto max-h-full">
-            <TftLobbyView state={state} user={null} obsMode />
+          <div className="w-full h-full flex items-center justify-center overflow-hidden">
+            <div className="w-full origin-top scale-[0.92] 2xl:scale-100">
+              <TftLobbyView state={state} user={null} obsMode />
+            </div>
           </div>
         ) : (
-          <div className="overflow-auto max-h-full">
-            <FormatCompetitionView state={state} user={null} obsMode />
+          <div className="w-full h-full flex items-center justify-center overflow-hidden">
+            <div className="w-full origin-top scale-[0.86] xl:scale-[0.94] 2xl:scale-100">
+              <FormatCompetitionView state={state} user={null} obsMode />
+            </div>
           </div>
         )}
       </main>

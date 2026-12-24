@@ -224,7 +224,7 @@ export function TournamentSetupView({ state, user, onSavedJump }: Props) {
         <div className="xl:col-span-8 space-y-5">
           {/* STEP 1: DISCIPLINE + OFFICIAL PRESETS */}
           <div className="hud-card rounded-3xl p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-3">
               <div>
                 <div className="text-[10px] font-mono font-bold uppercase tracking-[0.18em] text-veloce-muted">
                   BƯỚC 1 · CHỌN BỘ MÔN &amp; PRESET CHUẨN 2025–2026
@@ -233,7 +233,7 @@ export function TournamentSetupView({ state, user, onSavedJump }: Props) {
                   Bộ môn Esports &amp; Bộ cấu hình Mẫu 1-Click
                 </h2>
               </div>
-              <div className="w-full sm:w-[360px]">
+              <div className="w-full max-w-xl">
                 <SlidingDisciplineSwitch
                   options={DISCIPLINE_TABS}
                   value={discipline}

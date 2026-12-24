@@ -153,6 +153,8 @@ export interface MatchNode {
   proofImage?: string;
   updatedBy?: string;
   mapScores?: MapScore[];
+  pickedHeroesA?: string[];
+  pickedHeroesB?: string[];
 }
 
 export interface CheckInLog {
@@ -339,6 +341,16 @@ export interface GoogleFormConfig {
   lastCreatedAt?: string;
 }
 
+export interface IncidentLog {
+  id: string;
+  matchId: string;
+  matchCode: string;
+  incidentType: "TECH_PAUSE" | "TAC_TIMEOUT" | "CHRONOBREAK" | "REMAKE" | "PENALTY" | string;
+  detail: string;
+  actorName: string;
+  timestamp: string;
+}
+
 export interface AppState {
   config: TournamentConfig;
   accounts: Account[];
@@ -360,6 +372,7 @@ export interface AppState {
   led: LedConfig;
   liveDraw: LiveDrawState;
   auditLogs: AuditLog[];
+  incidentLogs?: IncidentLog[];
   lastBackupAt?: string;
 }
 

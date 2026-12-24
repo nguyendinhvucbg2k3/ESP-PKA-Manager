@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import {
   LayoutDashboard,
   FileSpreadsheet,
@@ -49,22 +49,39 @@ import {
   pingCloudHealth,
   setConnectionMode,
 } from "./api";
-import { TournamentSetupView } from "./components/TournamentSetupView";
-import { SetupAndDrawView } from "./components/SetupAndDrawView";
 import { FormatCompetitionView } from "./components/FormatCompetitionView";
 import { SeatingMapView, TeamsAndQrAuditView } from "./components/SeatingAndQrView";
-import {
-  AdminRbacView,
-  DepositsDisputesTasksView,
-  NetworkAndBroadcastView,
-} from "./components/AdminNetworkAndOpsViews";
-import { QrCheckinPage } from "./components/QrCheckinPage";
-import { BroadcastViews } from "./components/BroadcastViews";
 import { NewcomerGuideModal, QuickStartChecklist } from "./components/OnboardingGuide";
 import { LoginView } from "./components/LoginView";
 import { ValorantVetoView } from "./components/ValorantVetoView";
 import { TftLobbyView } from "./components/TftLobbyView";
 import { useExternalLink } from "./components/ExternalLinkGuard";
+
+const TournamentSetupView = lazy(() =>
+  import("./components/TournamentSetupView").then((m) => ({ default: m.TournamentSetupView }))
+);
+const SetupAndDrawView = lazy(() =>
+  import("./components/SetupAndDrawView").then((m) => ({ default: m.SetupAndDrawView }))
+);
+const AdminRbacView = lazy(() =>
+  import("./components/AdminNetworkAndOpsViews").then((m) => ({ default: m.AdminRbacView }))
+);
+const DepositsDisputesTasksView = lazy(() =>
+  import("./components/AdminNetworkAndOpsViews").then((m) => ({
+    default: m.DepositsDisputesTasksView,
+  }))
+);
+const NetworkAndBroadcastView = lazy(() =>
+  import("./components/AdminNetworkAndOpsViews").then((m) => ({
+    default: m.NetworkAndBroadcastView,
+  }))
+);
+const QrCheckinPage = lazy(() =>
+  import("./components/QrCheckinPage").then((m) => ({ default: m.QrCheckinPage }))
+);
+const BroadcastViews = lazy(() =>
+  import("./components/BroadcastViews").then((m) => ({ default: m.BroadcastViews }))
+);
 
 type TabId =
   | "overview"
@@ -291,7 +308,19 @@ export function App() {
   }, [connMode]);
 
   // Standalone routes served directly by Rust Axum for Phone / OBS / LED
-  if (path === "/checkin") return <QrCheckinPage />;
+  if (path === "/checkin") {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center p-6">
+            <TacticalLoader size={36} label="Đang tải cổng QR Check-in..." />
+          </div>
+        }
+      >
+        <QrCheckinPage />
+      </Suspense>
+    );
+  }
 
   if (!state) {
     const mins = String(Math.floor(wakeElapsed / 60)).padStart(2, "0");
@@ -422,14 +451,19 @@ export function App() {
     );
   }
 
-  if (path === "/obs/bracket") return <BroadcastViews state={state} mode="OBS_BRACKET" />;
-  if (path === "/obs/standings") return <BroadcastViews state={state} mode="OBS_STANDINGS" />;
-  if (path === "/obs/scoreboard") return <BroadcastViews state={state} mode="OBS_SCOREBOARD" />;
-  if (path === "/obs/next") return <BroadcastViews state={state} mode="OBS_NEXT" />;
+  const broadcastFallback = (
+    <div className="min-h-screen flex items-center justify-center p-6">
+      <TacticalLoader size={36} label="Đang tải nguồn phát Broadcast..." />
+    </div>
+  );
+  if (path === "/obs/bracket") return <Suspense fallback={broadcastFallback}><BroadcastViews state={state} mode="OBS_BRACKET" /></Suspense>;
+  if (path === "/obs/standings") return <Suspense fallback={broadcastFallback}><BroadcastViews state={state} mode="OBS_STANDINGS" /></Suspense>;
+  if (path === "/obs/scoreboard") return <Suspense fallback={broadcastFallback}><BroadcastViews state={state} mode="OBS_SCOREBOARD" /></Suspense>;
+  if (path === "/obs/next") return <Suspense fallback={broadcastFallback}><BroadcastViews state={state} mode="OBS_NEXT" /></Suspense>;
   if (path === "/obs/veto") return <ValorantVetoView state={state} user={null} obsMode />;
   if (path === "/obs/tft") return <TftLobbyView state={state} user={null} obsMode />;
-  if (path === "/led") return <BroadcastViews state={state} mode="LED" />;
-  if (path === "/live-draw") return <BroadcastViews state={state} mode="LIVE_DRAW" />;
+  if (path === "/led") return <Suspense fallback={broadcastFallback}><BroadcastViews state={state} mode="LED" /></Suspense>;
+  if (path === "/live-draw") return <Suspense fallback={broadcastFallback}><BroadcastViews state={state} mode="LIVE_DRAW" /></Suspense>;
 
   if (authChecking) {
     return (
@@ -476,6 +510,7 @@ export function App() {
   const selectTab = (id: TabId) => {
     setActiveTab(id);
     setMobileNavOpen(false);
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   };
 
   const navBtn = (
@@ -532,7 +567,13 @@ export function App() {
     <>
       {/* Brand & Discipline Switcher */}
       <div className="p-4 border-b border-white/10 space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div
+          className={`flex ${
+            sidebarCollapsed
+              ? "flex-col items-center gap-2.5"
+              : "items-center justify-between gap-2"
+          }`}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/pec-logo.png"
@@ -624,7 +665,15 @@ export function App() {
           "tournament-setup",
           "Thiết lập Giải đấu",
           <Sliders className="w-4 h-4 text-amber-300" />,
-          getFormatDefinition(discipline, state.config.format).shortName
+          state.config.format
+            .replace("TFT_", "")
+            .replace("TRIPLE_ELIM", "3-ELIM")
+            .replace("BOUNTY_RR", "BOUNTY")
+            .replace("GROUP_TO_DE", "GRP→DE")
+            .replace("SWISS_TO_DE", "SW→DE")
+            .replace("CHECKMATE_20", "CM20")
+            .replace("POINTS_LOBBY", "8P")
+            .slice(0, 8)
         )}
         {navBtn(
           "setup-draw",
@@ -1041,61 +1090,69 @@ export function App() {
               </div>
             )}
 
-            {activeTab === "tournament-setup" && (
-              <TournamentSetupView
-                state={state}
-                user={currentUser}
-                onSavedJump={() =>
-                  selectTab(discipline === "TFT" ? "tft-lobby" : "bracket")
-                }
-              />
-            )}
+            <Suspense
+              fallback={
+                <div className="min-h-[260px] flex items-center justify-center p-6">
+                  <TacticalLoader size={36} label="Đang tải phân hệ..." />
+                </div>
+              }
+            >
+              {activeTab === "tournament-setup" && (
+                <TournamentSetupView
+                  state={state}
+                  user={currentUser}
+                  onSavedJump={() =>
+                    selectTab(discipline === "TFT" ? "tft-lobby" : "bracket")
+                  }
+                />
+              )}
 
-            {activeTab === "setup-draw" && (
-              <SetupAndDrawView state={state} user={currentUser} />
-            )}
-            {activeTab === "bracket" && (
-              <FormatCompetitionView state={state} user={currentUser} />
-            )}
-            {activeTab === "valorant-veto" && (
-              <ValorantVetoView state={state} user={currentUser} />
-            )}
-            {activeTab === "tft-lobby" && (
-              <TftLobbyView state={state} user={currentUser} />
-            )}
-            {activeTab === "seating" && (
-              <SeatingMapView state={state} user={currentUser} />
-            )}
-            {activeTab === "teams-qr" && (
-              <TeamsAndQrAuditView state={state} user={currentUser} />
-            )}
-            {activeTab === "disputes" && (
-              <DepositsDisputesTasksView
-                state={state}
-                user={currentUser}
-                section="DISPUTES"
-              />
-            )}
-            {activeTab === "deposits" && (
-              <DepositsDisputesTasksView
-                state={state}
-                user={currentUser}
-                section="DEPOSITS"
-              />
-            )}
-            {activeTab === "tasks" && (
-              <DepositsDisputesTasksView
-                state={state}
-                user={currentUser}
-                section="TASKS"
-              />
-            )}
-            {activeTab === "network-obs" && (
-              <NetworkAndBroadcastView state={state} user={currentUser} />
-            )}
-            {activeTab === "admin-rbac" && (
-              <AdminRbacView state={state} user={currentUser} />
-            )}
+              {activeTab === "setup-draw" && (
+                <SetupAndDrawView state={state} user={currentUser} />
+              )}
+              {activeTab === "bracket" && (
+                <FormatCompetitionView state={state} user={currentUser} />
+              )}
+              {activeTab === "valorant-veto" && (
+                <ValorantVetoView state={state} user={currentUser} />
+              )}
+              {activeTab === "tft-lobby" && (
+                <TftLobbyView state={state} user={currentUser} />
+              )}
+              {activeTab === "seating" && (
+                <SeatingMapView state={state} user={currentUser} />
+              )}
+              {activeTab === "teams-qr" && (
+                <TeamsAndQrAuditView state={state} user={currentUser} />
+              )}
+              {activeTab === "disputes" && (
+                <DepositsDisputesTasksView
+                  state={state}
+                  user={currentUser}
+                  section="DISPUTES"
+                />
+              )}
+              {activeTab === "deposits" && (
+                <DepositsDisputesTasksView
+                  state={state}
+                  user={currentUser}
+                  section="DEPOSITS"
+                />
+              )}
+              {activeTab === "tasks" && (
+                <DepositsDisputesTasksView
+                  state={state}
+                  user={currentUser}
+                  section="TASKS"
+                />
+              )}
+              {activeTab === "network-obs" && (
+                <NetworkAndBroadcastView state={state} user={currentUser} />
+              )}
+              {activeTab === "admin-rbac" && (
+                <AdminRbacView state={state} user={currentUser} />
+              )}
+            </Suspense>
           </div>
         </main>
       </div>

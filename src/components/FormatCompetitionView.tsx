@@ -2,8 +2,10 @@ import React, { useMemo, useState } from "react";
 import {
   CheckCircle2,
   Crosshair,
+  Lock,
   Play,
   Plus,
+  ShieldAlert,
   Shuffle,
   Swords,
   Table2,
@@ -179,7 +181,58 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
   const [scoreA, setScoreA] = useState<number>(match.scoreA);
   const [scoreB, setScoreB] = useState<number>(match.scoreB);
   const [mapScores, setMapScores] = useState<MapScore[]>(initialMaps);
+  const [pickedHeroesA, setPickedHeroesA] = useState<string[]>(match.pickedHeroesA || []);
+  const [pickedHeroesB, setPickedHeroesB] = useState<string[]>(match.pickedHeroesB || []);
+  const [heroInputA, setHeroInputA] = useState("");
+  const [heroInputB, setHeroInputB] = useState("");
+  const [incidentNote, setIncidentNote] = useState("");
+  const [incidentBusy, setIncidentBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const matchIncidents = useMemo(
+    () => (state.incidentLogs || []).filter((inc) => inc.matchId === match.id),
+    [state.incidentLogs, match.id]
+  );
+
+  const addHeroLock = (side: "A" | "B") => {
+    const raw = (side === "A" ? heroInputA : heroInputB).trim();
+    if (!raw) return;
+    const names = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (side === "A") {
+      setPickedHeroesA((prev) => Array.from(new Set([...prev, ...names])));
+      setHeroInputA("");
+    } else {
+      setPickedHeroesB((prev) => Array.from(new Set([...prev, ...names])));
+      setHeroInputB("");
+    }
+  };
+
+  const logIncident = async (
+    incidentType: "TAC_TIMEOUT" | "TECH_PAUSE" | "CHRONOBREAK" | "REMAKE"
+  ) => {
+    setIncidentBusy(true);
+    try {
+      const defaultLabels: Record<typeof incidentType, string> = {
+        TAC_TIMEOUT: "Tạm dừng chiến thuật (Tactical Timeout)",
+        TECH_PAUSE: "Tạm dừng kỹ thuật (Technical Pause)",
+        CHRONOBREAK: "Tua ngược trạng thái (Chronobreak)",
+        REMAKE: "Đấu lại ván (Remake)",
+      };
+      await apiPost("/api/incidents", {
+        matchId: match.id,
+        matchCode: match.code,
+        incidentType,
+        detail: incidentNote.trim() || defaultLabels[incidentType],
+        actorName: user?.name || "Trọng tài",
+      });
+      setIncidentNote("");
+    } finally {
+      setIncidentBusy(false);
+    }
+  };
 
   const recalcSeriesFromMaps = (nextMaps: MapScore[]) => {
     setMapScores(nextMaps);
@@ -205,6 +258,8 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
         approveNow,
         actorName: user?.name || "BTC",
         mapScores: isVal ? mapScores : undefined,
+        pickedHeroesA: !isVal ? pickedHeroesA : undefined,
+        pickedHeroesB: !isVal ? pickedHeroesB : undefined,
       });
       onClose();
     } finally {
@@ -460,6 +515,165 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
             </div>
           </div>
         )}
+
+        {/* AoV Global Ban-Pick Hero Lock Tracker */}
+        {!isVal && (ruleset.globalBanPick ?? true) && (
+          <div className="space-y-2.5 p-3.5 rounded-2xl bg-black/35 border border-amber-400/25">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-mono font-bold text-amber-200 flex items-center gap-1.5 uppercase tracking-wider">
+                <Lock className="w-3.5 h-3.5 text-amber-400" />
+                Global Ban-Pick · Tướng đã khóa theo đội
+              </div>
+              {isGame7Unlock && (
+                <span className="px-2 py-0.5 rounded bg-amber-400/25 text-amber-200 text-[10px] font-mono font-bold">
+                  VÁN 7 · RESET TOÀN BỘ
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Team A Locked Heroes */}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-mono text-sky-300 font-bold">
+                  {tA?.shortTag || "Đội A"} ({pickedHeroesA.length} tướng)
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={heroInputA}
+                    onChange={(e) => setHeroInputA(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addHeroLock("A");
+                      }
+                    }}
+                    placeholder="VD: Murad, Liliana..."
+                    className="flex-1 bg-[#0A1324] border border-white/15 rounded-lg px-2 py-1 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addHeroLock("A")}
+                    className="px-2 py-1 rounded-lg bg-sky-500/25 hover:bg-sky-500/40 text-sky-200 text-xs font-bold"
+                  >
+                    +
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {pickedHeroesA.map((h) => (
+                    <span
+                      key={h}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-[10px] font-mono text-sky-200"
+                    >
+                      {h}
+                      <button
+                        type="button"
+                        onClick={() => setPickedHeroesA((prev) => prev.filter((x) => x !== h))}
+                        className="hover:text-rose-300"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Team B Locked Heroes */}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-mono text-rose-300 font-bold">
+                  {tB?.shortTag || "Đội B"} ({pickedHeroesB.length} tướng)
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={heroInputB}
+                    onChange={(e) => setHeroInputB(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addHeroLock("B");
+                      }
+                    }}
+                    placeholder="VD: Florentino, Elsu..."
+                    className="flex-1 bg-[#0A1324] border border-white/15 rounded-lg px-2 py-1 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addHeroLock("B")}
+                    className="px-2 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-xs font-bold"
+                  >
+                    +
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {pickedHeroesB.map((h) => (
+                    <span
+                      key={h}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/30 text-[10px] font-mono text-rose-200"
+                    >
+                      {h}
+                      <button
+                        type="button"
+                        onClick={() => setPickedHeroesB((prev) => prev.filter((x) => x !== h))}
+                        className="hover:text-rose-300"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Referee Incident & Chronobreak Logger */}
+        <div className="space-y-2 p-3.5 rounded-2xl bg-black/35 border border-white/10">
+          <div className="text-[11px] font-mono font-bold text-veloce-silver flex items-center gap-1.5 uppercase tracking-wider">
+            <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
+            Nhật ký Trọng tài (Timeout · Tech Pause · Chronobreak · Remake)
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <input
+              type="text"
+              value={incidentNote}
+              onChange={(e) => setIncidentNote(e.target.value)}
+              placeholder="Ghi chú nhanh (VD: Đội A xin Tac Timeout phút 12...)"
+              className="flex-1 min-w-[180px] bg-[#0A1324] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+            />
+            {(
+              [
+                ["TAC_TIMEOUT", "Tac Timeout", "bg-sky-500/20 text-sky-200 border-sky-400/30"],
+                ["TECH_PAUSE", "Tech Pause", "bg-amber-500/20 text-amber-200 border-amber-400/30"],
+                ["CHRONOBREAK", "Chronobreak", "bg-purple-500/20 text-purple-200 border-purple-400/30"],
+                ["REMAKE", "Remake", "bg-rose-500/20 text-rose-200 border-rose-400/30"],
+              ] as const
+            ).map(([code, lbl, cls]) => (
+              <button
+                key={code}
+                type="button"
+                disabled={incidentBusy}
+                onClick={() => logIncident(code)}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-mono font-bold transition hover:brightness-125 disabled:opacity-40 ${cls}`}
+              >
+                + {lbl}
+              </button>
+            ))}
+          </div>
+          {matchIncidents.length > 0 && (
+            <div className="max-h-24 overflow-y-auto space-y-1 pt-1">
+              {matchIncidents.slice(0, 5).map((inc) => (
+                <div
+                  key={inc.id}
+                  className="flex items-center justify-between gap-2 text-[11px] font-mono bg-white/[0.04] px-2.5 py-1 rounded-lg border border-white/[0.06]"
+                >
+                  <span className="text-amber-300 font-bold shrink-0">[{inc.incidentType}]</span>
+                  <span className="text-veloce-frost truncate flex-1">{inc.detail}</span>
+                  <span className="text-veloce-muted shrink-0">{inc.timestamp}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Action Buttons */}
         <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-white/10">
