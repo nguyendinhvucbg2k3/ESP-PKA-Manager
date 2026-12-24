@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   FileSpreadsheet,
-  Sliders,
   Shuffle,
   Download,
   Upload,
@@ -16,7 +15,7 @@ import {
   ExternalLink,
   Code2,
 } from "lucide-react";
-import { Account, AppState, ImportValidationReport, TournamentConfig, canDo } from "../types";
+import { Account, AppState, ImportValidationReport, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
 import { getGameTheme } from "../theme";
 import { useExternalLink } from "./ExternalLinkGuard";
@@ -94,7 +93,7 @@ const SAMPLE_CSV = `Ten_Doi,Tag_Ngan,Khoa_Lop,Doi_Truong,SDT_Zalo,Danh_Sach_Than
 
 export function SetupAndDrawView({ state, user }: Props) {
   const { openExternal } = useExternalLink();
-  const [subTab, setSubTab] = useState<"IMPORT" | "WIZARD" | "DRAW">("IMPORT");
+  const [subTab, setSubTab] = useState<"IMPORT" | "DRAW">("IMPORT");
   const canEdit = canDo(user, "SETUP_DRAW");
 
   // Import state
@@ -111,10 +110,6 @@ export function SetupAndDrawView({ state, user }: Props) {
   const [copiedScript, setCopiedScript] = useState(false);
   const [creatingForm, setCreatingForm] = useState(false);
   const [factoryMsg, setFactoryMsg] = useState<string | null>(null);
-
-  // Wizard state
-  const [cfg, setCfg] = useState<TournamentConfig>(state.config);
-  const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
   // Draw state
   const [antiSameFaculty, setAntiSameFaculty] = useState(state.liveDraw.antiSameFaculty);
@@ -185,13 +180,6 @@ export function SetupAndDrawView({ state, user }: Props) {
     }
   };
 
-  const saveWizard = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await apiPost("/api/tournament/setup", cfg);
-    setSavedMsg("Đã lưu kê khai giải đấu & cập nhật cấu trúc nhánh đấu!");
-    setTimeout(() => setSavedMsg(null), 3000);
-  };
-
   const runSmartDraw = async (liveEffect: boolean) => {
     await apiPost("/api/draw/smart", {
       antiSameFaculty,
@@ -219,13 +207,13 @@ export function SetupAndDrawView({ state, user }: Props) {
         <TacticalOptic accent={theme.opticAccent} />
         <div className="relative space-y-1">
           <div className={`text-[11px] font-mono uppercase tracking-[0.2em] font-bold ${theme.accentText}`}>
-            {theme.fullName} · TOURNAMENT WIZARD
+            {theme.fullName} · REGISTRATION &amp; SMART DRAW
           </div>
           <h1 className="font-display text-2xl font-bold text-white">
-            Thiết lập Giải đấu · Google Form · Bốc thăm Bảng đấu
+            Google Form · Import Danh sách · Bốc thăm Bảng đấu
           </h1>
           <p className="text-xs text-veloce-silver">
-            Quy trình chuẩn: (1) Import Google Form/Sheet → (2) Kê khai thông tin giải → (3) Kéo-thả hoặc Bốc thăm tự động chống cùng Khoa.
+            Tạo Google Form chuẩn cột 1-click, Import CSV/Sheet quét trùng UID/Riot ID, và Kéo-thả hoặc Bốc thăm tự động chống đụng cùng Khoa.
           </p>
         </div>
 
@@ -243,17 +231,6 @@ export function SetupAndDrawView({ state, user }: Props) {
           </button>
           <button
             type="button"
-            onClick={() => setSubTab("WIZARD")}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
-              subTab === "WIZARD"
-                ? "bg-[var(--accent-primary)] text-white shadow"
-                : "text-veloce-silver hover:text-white"
-            }`}
-          >
-            <Sliders className="w-4 h-4" /> 2. Kê khai Giải đấu
-          </button>
-          <button
-            type="button"
             onClick={() => setSubTab("DRAW")}
             className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
               subTab === "DRAW"
@@ -261,7 +238,7 @@ export function SetupAndDrawView({ state, user }: Props) {
                 : "text-veloce-silver hover:text-white"
             }`}
           >
-            <Shuffle className="w-4 h-4" /> 3. Sắp xếp & Bốc thăm
+            <Shuffle className="w-4 h-4" /> 2. Sắp xếp &amp; Bốc thăm
           </button>
         </div>
       </section>
@@ -571,161 +548,7 @@ export function SetupAndDrawView({ state, user }: Props) {
         </div>
       )}
 
-      {/* TAB 2: TOURNAMENT SETUP WIZARD */}
-      {subTab === "WIZARD" && (
-        <form onSubmit={saveWizard} className="hud-card rounded-2xl p-6 space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div>
-              <label className="text-xs font-mono text-veloce-muted uppercase">Tên giải đấu</label>
-              <input
-                disabled={!canEdit}
-                value={cfg.name}
-                onChange={(e) => setCfg({ ...cfg, name: e.target.value })}
-                className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-mono text-veloce-muted uppercase">Bộ môn Esports</label>
-              <select
-                disabled={!canEdit}
-                value={cfg.discipline}
-                onChange={(e) => setCfg({ ...cfg, discipline: e.target.value })}
-                className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white"
-              >
-                <option value="LIEN_QUAN">Liên Quân Mobile</option>
-                <option value="LOL">Liên Minh Huyền Thoại</option>
-                <option value="VALORANT">VALORANT</option>
-                <option value="PUBG_MOBILE">PUBG Mobile</option>
-                <option value="TFT">Đấu Trường Chân Lý (TFT)</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-mono text-veloce-muted uppercase">Thể thức thi đấu</label>
-              <select
-                disabled={!canEdit}
-                value={cfg.format}
-                onChange={(e) => setCfg({ ...cfg, format: e.target.value })}
-                className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white"
-              >
-                <option value="DE">Double Elimination (Nhánh Thắng / Thua)</option>
-                <option value="SE">Single Elimination (Loại trực tiếp)</option>
-                <option value="RR">Vòng bảng tính điểm (Round Robin)</option>
-                <option value="SWISS">Hệ Thụy Sĩ (Swiss System)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="text-xs font-mono text-veloce-muted uppercase">Tổng số đội dự kiến</label>
-              <input
-                type="number"
-                disabled={!canEdit}
-                value={cfg.maxTeams}
-                onChange={(e) => setCfg({ ...cfg, maxTeams: Number(e.target.value) })}
-                className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white font-mono"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-mono text-veloce-muted uppercase">
-                Số tuyển thủ Chính + Dự bị
-              </label>
-              <div className="mt-1 grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  disabled={!canEdit}
-                  value={cfg.mainPlayers}
-                  onChange={(e) => setCfg({ ...cfg, mainPlayers: Number(e.target.value) })}
-                  className="bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white font-mono"
-                  placeholder="Chính (5)"
-                />
-                <input
-                  type="number"
-                  disabled={!canEdit}
-                  value={cfg.subPlayers}
-                  onChange={(e) => setCfg({ ...cfg, subPlayers: Number(e.target.value) })}
-                  className="bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white font-mono"
-                  placeholder="Dự bị (2)"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="text-xs font-mono text-veloce-muted uppercase">
-                Số bảng đấu & Số đội / bảng
-              </label>
-              <div className="mt-1 grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  max={8}
-                  disabled={!canEdit}
-                  value={cfg.groupCount}
-                  onChange={(e) => setCfg({ ...cfg, groupCount: Number(e.target.value) })}
-                  className="bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white font-mono"
-                />
-                <input
-                  type="number"
-                  disabled={!canEdit}
-                  value={cfg.teamsPerGroup}
-                  onChange={(e) => setCfg({ ...cfg, teamsPerGroup: Number(e.target.value) })}
-                  className="bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white font-mono"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs font-mono text-veloce-muted uppercase">Thể thức ván mặc định</label>
-              <select
-                disabled={!canEdit}
-                value={cfg.defaultBo}
-                onChange={(e) => setCfg({ ...cfg, defaultBo: Number(e.target.value) })}
-                className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white font-mono"
-              >
-                <option value={1}>BO1</option>
-                <option value={3}>BO3</option>
-                <option value={5}>BO5</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-mono text-veloce-muted uppercase">Tiền cọc / Đội (VNĐ)</label>
-              <input
-                type="number"
-                step={50000}
-                disabled={!canEdit}
-                value={cfg.depositPerTeam}
-                onChange={(e) => setCfg({ ...cfg, depositPerTeam: Number(e.target.value) })}
-                className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white font-mono"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-mono text-veloce-muted uppercase">Địa điểm / Hội trường</label>
-              <input
-                disabled={!canEdit}
-                value={cfg.venueName}
-                onChange={(e) => setCfg({ ...cfg, venueName: e.target.value })}
-                className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-sm text-white"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between pt-2">
-            {savedMsg ? (
-              <span className="text-xs font-semibold text-emerald-300">{savedMsg}</span>
-            ) : (
-              <span className="text-xs text-veloce-muted">
-                Lưu kê khai sẽ tự động cập nhật lại cấu trúc bảng đấu và nhánh cây SVG.
-              </span>
-            )}
-            <button
-              type="submit"
-              disabled={!canEdit}
-              className="px-6 py-2.5 rounded-xl bg-veloce-blue hover:bg-veloce-cyan text-white font-bold text-sm shadow-glow disabled:opacity-40"
-            >
-              Lưu kê khai Giải đấu
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* TAB 3: MANUAL DRAG-DROP & SMART RANDOM DRAW */}
+      {/* TAB 2: MANUAL DRAG-DROP & SMART RANDOM DRAW */}
       {subTab === "DRAW" && (
         <div className="space-y-4">
           <div className="hud-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">

@@ -17,7 +17,13 @@ import { apiPost, getApiBase } from "../api";
 import { FORMAT_META, VALORANT_MAPS, getGameTheme } from "../theme";
 import { TreeBracketView } from "./TreeBracketView";
 import { useExternalLink } from "./ExternalLinkGuard";
-import { TacticalOptic } from "./fragma/TacticalGlass";
+import { LiveStatusPill, TacticalOptic } from "./fragma/TacticalGlass";
+import {
+  calculateBountyPayout,
+  computeBuchholzMap,
+  getFormatDefinition,
+  resolveVctSubgroupTiebreaker,
+} from "../engine/tournamentRules";
 
 interface Props {
   state: AppState;
@@ -27,6 +33,8 @@ interface Props {
 }
 
 interface StandingRow {
+  teamId: string;
+  seed: number;
   team: Team;
   played: number;
   wins: number;
@@ -36,20 +44,25 @@ interface StandingRow {
   roundsWon: number;
   roundsLost: number;
   points: number;
+  buchholz: number;
 }
 
-/** Computes game-specific standings (MOBA game diff vs VALORANT VCT round diff) */
+/** Computes game-specific standings (MOBA game diff, Swiss Buchholz, and VALORANT VCT recursive subgroup tie-breaker) */
 export function computeStandings(
   teams: Team[],
   matches: MatchNode[],
-  filterGroup?: string
+  filterGroup?: string,
+  useSubgroupTiebreaker = false
 ): StandingRow[] {
   const relevantTeams = filterGroup
     ? teams.filter((t) => t.group === filterGroup)
     : teams;
+  const buchholzMap = computeBuchholzMap(matches);
   const map = new Map<string, StandingRow>();
   for (const t of relevantTeams) {
     map.set(t.id, {
+      teamId: t.id,
+      seed: t.seed,
       team: t,
       played: 0,
       wins: 0,
@@ -59,6 +72,7 @@ export function computeStandings(
       roundsWon: 0,
       roundsLost: 0,
       points: 0,
+      buchholz: buchholzMap[t.id] || 0,
     });
   }
 
@@ -95,9 +109,26 @@ export function computeStandings(
     }
   }
 
-  return Array.from(map.values()).sort((a, b) => {
+  const allRows = Array.from(map.values());
+
+  if (useSubgroupTiebreaker) {
+    // Group by primary match points, then apply recursive VCT subgroup tie-breaker within each tied bucket
+    const byPoints = new Map<number, StandingRow[]>();
+    for (const r of allRows) {
+      byPoints.set(r.points, [...(byPoints.get(r.points) || []), r]);
+    }
+    const keys = Array.from(byPoints.keys()).sort((a, b) => b - a);
+    const resolved: StandingRow[] = [];
+    for (const k of keys) {
+      resolved.push(...resolveVctSubgroupTiebreaker(byPoints.get(k)!, matches, 0));
+    }
+    return resolved;
+  }
+
+  return allRows.sort((a, b) => {
     if (b.points !== a.points) return b.points - a.points;
     if (b.wins !== a.wins) return b.wins - a.wins;
+    if (b.buchholz !== a.buchholz) return b.buchholz - a.buchholz;
     const rdDiffB = b.roundsWon - b.roundsLost;
     const rdDiffA = a.roundsWon - a.roundsLost;
     if (rdDiffB !== rdDiffA) return rdDiffB - rdDiffA;
@@ -182,6 +213,15 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
   };
 
   const winTarget = Math.ceil(match.bestOf / 2);
+  const ruleset = state.config.rulesetConfig || {};
+  const bounty =
+    !isVal && ruleset.bountyHunterEnabled
+      ? calculateBountyPayout(scoreA, scoreB, ruleset.bountyLeg || 1)
+      : null;
+  const isGame7Unlock =
+    !isVal && match.bestOf >= 7 && scoreA === 3 && scoreB === 3 && (ruleset.globalBanPick ?? true);
+  const hasOvertimeMap =
+    isVal && mapScores.some((ms) => ms.scoreA >= 12 && ms.scoreB >= 12);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
@@ -205,6 +245,40 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Dynamic Format Rules Context Bar */}
+        <div className="relative flex flex-wrap items-center gap-1.5">
+          {!isVal && (ruleset.globalBanPick ?? true) && (
+            <LiveStatusPill
+              tone={isGame7Unlock ? "amber" : "accent"}
+              pulse={isGame7Unlock}
+              value={
+                isGame7Unlock
+                  ? "VÁN 7 (3-3): MỞ KHÓA NORMAL BAN-PICK!"
+                  : "Global Ban-Pick · Khóa tướng theo từng đội"
+              }
+            />
+          )}
+          {bounty && (
+            <LiveStatusPill
+              tone="emerald"
+              label="Bounty Hunter:"
+              value={`Thắng +${bounty.winnerM}M · Thua +${bounty.loserM}M VNĐ`}
+            />
+          )}
+          {isVal && (
+            <LiveStatusPill
+              tone={hasOvertimeMap ? "amber" : "rose"}
+              pulse={hasOvertimeMap}
+              label={hasOvertimeMap ? "OT 12-12 RESET:" : "Timeout:"}
+              value={
+                hasOvertimeMap
+                  ? `Reg=0 · OT ${ruleset.valTacTimeoutOt ?? 1}×${ruleset.valTacTimeoutSec ?? 60}s`
+                  : `${ruleset.valTacTimeoutReg ?? 2}×${ruleset.valTacTimeoutSec ?? 60}s + ${ruleset.valTacTimeoutOt ?? 1} OT`
+              }
+            />
+          )}
         </div>
 
         {/* Series Scoreboard Header */}
@@ -421,13 +495,21 @@ export function FormatCompetitionView({
   const theme = getGameTheme(state.config.discipline);
   const isVal = theme.id === "VALORANT";
   const canOperate = canDo(user, "OPS_CORE");
+  const activeFmt = getFormatDefinition(state.config.discipline, state.config.format);
+  const ruleset = { ...activeFmt.defaultRuleset, ...(state.config.rulesetConfig || {}) };
 
   const [group, setGroup] = useState<string>(state.led.activeBracketGroup || "A");
   const [editing, setEditing] = useState<MatchNode | null>(null);
   const [swissMsg, setSwissMsg] = useState<string | null>(null);
 
-  // For SE / DE when NOT in standingsOnly mode, delegate to the game-themed SVG TreeBracketView
-  if (!standingsOnly && format !== "RR" && format !== "ROUND_ROBIN" && format !== "SWISS") {
+  const isRoundRobinFormat =
+    format === "RR" ||
+    format === "ROUND_ROBIN" ||
+    format === "RR_TO_SE" ||
+    format === "RR_TO_DE";
+
+  // For SE / DE / GSL / TRIPLE_ELIM when NOT in standingsOnly mode, delegate to the game-themed SVG TreeBracketView
+  if (!standingsOnly && !isRoundRobinFormat && format !== "SWISS") {
     return <TreeBracketView state={state} user={user} obsMode={obsMode} />;
   }
 
@@ -443,8 +525,14 @@ export function FormatCompetitionView({
   }, [state.matches, isSwiss, activeGroup]);
 
   const standings = useMemo(
-    () => computeStandings(state.teams, scopedMatches, isSwiss ? undefined : activeGroup),
-    [state.teams, scopedMatches, isSwiss, activeGroup]
+    () =>
+      computeStandings(
+        state.teams,
+        scopedMatches,
+        isSwiss ? undefined : activeGroup,
+        isVal && (ruleset.valSubgroupTiebreaker ?? true)
+      ),
+    [state.teams, scopedMatches, isSwiss, activeGroup, isVal, ruleset.valSubgroupTiebreaker]
   );
 
   const rounds = useMemo(() => {
@@ -476,8 +564,13 @@ export function FormatCompetitionView({
     });
   }, [isSwiss, standings]);
 
-  const qualifyCut = isSwiss ? Math.ceil(standings.length / 2) : 2;
-  const fmtInfo = FORMAT_META[format] || FORMAT_META.DE;
+  const qualifyCut = isSwiss ? Math.ceil(standings.length / 2) : ruleset.advancePerGroup ?? 2;
+  const fmtInfo = FORMAT_META[format] || {
+    code: activeFmt.code,
+    name: activeFmt.name,
+    short: activeFmt.shortName,
+    desc: activeFmt.summary,
+  };
 
   return (
     <div className="space-y-5">
@@ -485,7 +578,7 @@ export function FormatCompetitionView({
       {!obsMode && (
         <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-wrap items-center justify-between gap-4">
           <TacticalOptic accent={theme.opticAccent} />
-          <div className="relative space-y-1">
+          <div className="relative space-y-1.5">
             <div className={`text-[11px] font-mono uppercase tracking-[0.2em] font-bold ${theme.accentText}`}>
               {theme.fullName} · {fmtInfo.short}
             </div>
@@ -499,7 +592,29 @@ export function FormatCompetitionView({
                 ? "Bảng đấu Thụy Sĩ (Swiss System)"
                 : `Vòng bảng Tính điểm — Bảng ${activeGroup}`}
             </h1>
-            <p className="text-xs text-veloce-silver">{theme.tagline}</p>
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {theme.id === "LIEN_QUAN" && (ruleset.globalBanPick ?? true) && (
+                <LiveStatusPill
+                  tone="accent"
+                  value={`Global BP (${ruleset.game7Mode === "ULTIMATE_BATTLE" ? "V7 Chọn mù" : "V7 Normal BP"})`}
+                />
+              )}
+              {isSwiss && (
+                <LiveStatusPill
+                  tone="amber"
+                  value={`Buchholz TB · ${ruleset.swissWinsToQualify ?? 3}W/${ruleset.swissLossesToEliminate ?? 3}L · Quyết định BO${ruleset.swissDeciderBo ?? 5}`}
+                />
+              )}
+              {ruleset.bountyHunterEnabled && (
+                <LiveStatusPill
+                  tone="emerald"
+                  value={`Bounty Hunter (${ruleset.bountyLeg === 2 ? "80M Lượt về" : "50M Lượt đi"})`}
+                />
+              )}
+              {isVal && (ruleset.valSubgroupTiebreaker ?? true) && (
+                <LiveStatusPill tone="rose" value="VCT Subgroup Recursive Tie-breaker" />
+              )}
+            </div>
           </div>
 
           <div className="relative flex flex-wrap items-center gap-2">
