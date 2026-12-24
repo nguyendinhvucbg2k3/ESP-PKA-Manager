@@ -8,8 +8,8 @@ use crate::importer::{
 };
 use crate::models::*;
 use crate::network::{
-    classify_client_ip, detect_lan_ip, fetch_public_wan_ip, hash_password, verify_password,
-    verify_qr_signature,
+    classify_client_ip, detect_lan_ip, fetch_public_wan_ip, hash_password, sign_qr_token,
+    verify_password, verify_qr_signature,
 };
 use axum::{
     extract::{
@@ -46,17 +46,27 @@ pub struct SharedServerState {
 impl SharedServerState {
     pub fn persist_and_broadcast(&self) {
         if let Ok(guard) = self.app.read() {
-            save_state(&self.db_path, &guard);
-            if is_turso_configured() {
-                if let Ok(full_json) = serde_json::to_string(&*guard) {
-                    tokio::spawn(async move {
-                        turso_save_state(full_json).await;
-                    });
-                }
-            }
             let public_state = PublicAppState::from(&*guard);
             if let Ok(payload) = serde_json::to_string(&public_state) {
                 let _ = self.tx.send(payload);
+            }
+            let snapshot = guard.clone();
+            let db_path = self.db_path.clone();
+            let turso_json = if is_turso_configured() {
+                serde_json::to_string(&snapshot).ok()
+            } else {
+                None
+            };
+            drop(guard);
+
+            // Non-blocking SQLite disk write so API latency stays ~1-3ms
+            tokio::task::spawn_blocking(move || {
+                save_state(&db_path, &snapshot);
+            });
+            if let Some(full_json) = turso_json {
+                tokio::spawn(async move {
+                    turso_save_state(full_json).await;
+                });
             }
         }
     }
@@ -685,14 +695,231 @@ async fn delete_account(
     }))
 }
 
-/* ==================== TOURNAMENT SETUP, GOOGLE SHEET IMPORT & SMART DRAW ==================== */
+/* ==================== TOURNAMENT SETUP, ROSTER SYNC & CONFLICT RESOLUTION ==================== */
+fn base_format_code(fmt: &str) -> String {
+    match fmt.to_uppercase().as_str() {
+        "RR_TO_SE" | "RR_TO_DE" | "ROUND_ROBIN" | "BOUNTY_RR" => "RR".to_string(),
+        "GSL_TO_DE" | "TRIPLE_ELIM" | "GROUP_TO_DE" => "DE".to_string(),
+        "SWISS_TO_DE" => "SWISS".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn rebuild_matches_for_current_config(guard: &mut AppState) {
+    let valid_groups: Vec<String> = (0..guard.config.group_count.clamp(1, 8))
+        .map(|i| ((b'A' + i as u8) as char).to_string())
+        .collect();
+    for (idx, t) in guard.teams.iter_mut().enumerate() {
+        if !valid_groups.contains(&t.group) {
+            t.group = valid_groups[idx % valid_groups.len()].clone();
+        }
+    }
+    let base_fmt = base_format_code(&guard.config.format);
+    guard.matches = rebuild_matches_for_format(
+        &guard.teams,
+        guard.config.group_count,
+        guard.config.default_bo,
+        &base_fmt,
+    );
+}
+
+fn rebuild_tft_lobbies_in_place(guard: &mut AppState) {
+    let round = guard.tft.current_round.max(1);
+    let lobby_count = ((guard.tft.players.len() + 7) / 8).max(1);
+    let mut buckets: Vec<Vec<String>> = vec![Vec::new(); lobby_count];
+    for (idx, p) in guard.tft.players.iter().enumerate() {
+        let row = idx / lobby_count;
+        let col = if row % 2 == 0 {
+            idx % lobby_count
+        } else {
+            lobby_count - 1 - (idx % lobby_count)
+        };
+        buckets[col].push(p.id.clone());
+    }
+    guard.tft.lobbies = buckets
+        .into_iter()
+        .enumerate()
+        .map(|(i, pids)| {
+            let letter = (b'A' + i as u8) as char;
+            TftLobby {
+                id: format!("tft-r{}-lobby-{}", round, letter.to_ascii_lowercase()),
+                name: format!("Ván {} · Lobby {}", round, letter),
+                round,
+                player_ids: pids,
+                submitted: false,
+                placements: HashMap::new(),
+            }
+        })
+        .collect();
+}
+
+fn make_placeholder_team(index: usize, group: String, deposit_req: i64, main_players: u32, discipline: &str) -> Team {
+    let id = format!("team-slot-{}-{}", index, rand::thread_rng().gen_range(1000..9999));
+    let code = format!("T{:02}", index);
+    let qr_token = format!("PEC-QR-{}-{}", code, rand::thread_rng().gen_range(100000..999999));
+    let qr_sig = sign_qr_token(&qr_token);
+    let is_val = discipline.eq_ignore_ascii_case("VALORANT");
+    let count = main_players.clamp(1, 5);
+    let roster: Vec<Player> = (1..=count)
+        .map(|p| Player {
+            id: format!("{}-p{}", id, p),
+            name: format!("Thành viên {} (Slot {})", p, index),
+            student_id: format!("2301{:04}", index * 10 + p as usize),
+            ign: format!("TBD{}_P{}", index, p),
+            uid: if is_val {
+                format!("TBD{}_P{}#VN1", index, p)
+            } else {
+                format!("AOV-{:02}-0{}", index, p)
+            },
+            role: "MAIN".to_string(),
+            checked_in: false,
+        })
+        .collect();
+
+    Team {
+        id,
+        code,
+        name: format!("Đội tuyển TBD #{:02}", index),
+        short_tag: format!("TBD{:02}", index),
+        faculty: "Chưa phân khoa".to_string(),
+        group,
+        seed: index as u32,
+        captain_name: format!("Đội trưởng TBD #{}", index),
+        captain_phone: "0900000000".to_string(),
+        qr_token,
+        qr_sig,
+        checked_in: false,
+        checked_in_at: None,
+        checked_in_by: None,
+        checked_in_ip: None,
+        checked_in_ip_status: None,
+        seat_id: None,
+        deposit_paid: 0,
+        deposit_required: deposit_req,
+        penalty_total: 0,
+        deposit_status: "UNPAID".to_string(),
+        wins: 0,
+        losses: 0,
+        points: 0,
+        roster,
+    }
+}
+
+fn sync_teams_to_target(guard: &mut AppState, target: usize) {
+    let target = target.clamp(2, 64);
+    let valid_groups: Vec<String> = (0..guard.config.group_count.clamp(1, 8))
+        .map(|i| ((b'A' + i as u8) as char).to_string())
+        .collect();
+
+    if guard.teams.len() > target {
+        // Keep checked-in teams first, then lowest seed
+        guard.teams.sort_by(|a, b| {
+            b.checked_in
+                .cmp(&a.checked_in)
+                .then(a.seed.cmp(&b.seed))
+                .then(a.id.cmp(&b.id))
+        });
+        let removed_ids: std::collections::HashSet<String> = guard
+            .teams
+            .drain(target..)
+            .map(|t| t.id)
+            .collect();
+        for s in &mut guard.seats {
+            if let Some(ref tid) = s.team_id {
+                if removed_ids.contains(tid) {
+                    s.team_id = None;
+                    s.status = "EMPTY".to_string();
+                }
+            }
+        }
+    } else if guard.teams.len() < target {
+        let deposit_req = guard.config.deposit_per_team;
+        let main_players = guard.config.main_players;
+        let disc = guard.config.discipline.clone();
+        while guard.teams.len() < target {
+            let idx = guard.teams.len() + 1;
+            let grp = valid_groups[(idx - 1) % valid_groups.len()].clone();
+            guard.teams.push(make_placeholder_team(idx, grp, deposit_req, main_players, &disc));
+        }
+    }
+
+    // Rebalance groups evenly and refresh seeds 1..=N
+    for (idx, t) in guard.teams.iter_mut().enumerate() {
+        t.seed = (idx + 1) as u32;
+        t.group = valid_groups[idx % valid_groups.len()].clone();
+    }
+    guard.config.max_teams = guard.teams.len() as u32;
+    guard.config.teams_per_group = ((guard.teams.len() as f64) / (valid_groups.len() as f64)).ceil().max(1.0) as u32;
+}
+
+fn sync_tft_players_to_target(guard: &mut AppState, target: usize) {
+    let target = target.clamp(8, 64);
+    if guard.tft.players.len() > target {
+        guard.tft.players.sort_by(|a, b| {
+            b.total_points
+                .cmp(&a.total_points)
+                .then(b.top1_count.cmp(&a.top1_count))
+                .then(a.id.cmp(&b.id))
+        });
+        guard.tft.players.truncate(target);
+    } else if guard.tft.players.len() < target {
+        while guard.tft.players.len() < target {
+            let idx = guard.tft.players.len() + 1;
+            guard.tft.players.push(TftPlayer {
+                id: format!("tft-slot-{}-{}", idx, rand::thread_rng().gen_range(1000..9999)),
+                name: format!("Kỳ thủ TBD #{:02}", idx),
+                student_id: format!("2401{:04}", idx),
+                riot_id: format!("Tactician{:02}#VN2", idx),
+                faculty: "Phenikaa TFT".to_string(),
+                total_points: 0,
+                top1_count: 0,
+                top4_count: 0,
+                placements: Vec::new(),
+                checkmate_eligible: false,
+                is_champion: false,
+            });
+        }
+    }
+    guard.config.max_teams = guard.tft.players.len() as u32;
+    rebuild_tft_lobbies_in_place(guard);
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetupTournamentReq {
+    #[serde(flatten)]
+    config: TournamentConfig,
+    /// Optional conflict resolution strategy: "SYNC_EXACT" | "ADOPT_ACTUAL" | "KEEP"
+    sync_roster_mode: Option<String>,
+}
+
 async fn setup_tournament(
     State(shared): State<Arc<SharedServerState>>,
-    Json(cfg): Json<TournamentConfig>,
+    Json(req): Json<SetupTournamentReq>,
 ) -> Json<Value> {
-    {
+    let (synced_count, mode_used) = {
         let mut guard = shared.app.write().unwrap();
+        let mut cfg = req.config;
+        let sync_mode = req
+            .sync_roster_mode
+            .as_deref()
+            .unwrap_or("KEEP")
+            .to_uppercase();
+
+        let is_tft = cfg.discipline.eq_ignore_ascii_case("TFT");
+        if sync_mode == "ADOPT_ACTUAL" {
+            let actual = if is_tft {
+                guard.tft.players.len() as u32
+            } else {
+                guard.teams.len() as u32
+            };
+            if actual > 0 {
+                cfg.max_teams = actual;
+            }
+        }
+
         guard.config = cfg.clone();
+
         // Sync deposit_required & PAID deposit amounts across all teams with tournament setup
         for t in &mut guard.teams {
             t.deposit_required = cfg.deposit_per_team;
@@ -700,7 +927,8 @@ async fn setup_tournament(
                 t.deposit_paid = cfg.deposit_per_team;
             }
         }
-        // Sync TFT checkmate threshold/flag if rulesetConfig provides them
+
+        // Sync TFT checkmate settings & players/lobbies
         if let Some(ref rs) = cfg.ruleset_config {
             if let Some(en) = rs.get("tftCheckmateEnabled").and_then(|v| v.as_bool()) {
                 guard.tft.checkmate_enabled = en;
@@ -708,43 +936,62 @@ async fn setup_tournament(
             if let Some(th) = rs.get("tftCheckmateThreshold").and_then(|v| v.as_u64()) {
                 guard.tft.checkmate_threshold = th as u32;
             }
+        }
+
+        if is_tft {
+            if sync_mode == "SYNC_EXACT" && cfg.max_teams >= 8 {
+                sync_tft_players_to_target(&mut guard, cfg.max_teams as usize);
+            } else {
+                rebuild_tft_lobbies_in_place(&mut guard);
+            }
             let cm_en = guard.tft.checkmate_enabled;
             let cm_th = guard.tft.checkmate_threshold;
             for p in &mut guard.tft.players {
                 p.checkmate_eligible = cm_en && p.total_points >= cm_th;
             }
-        }
-        // Normalize team groups into valid groups A..(A + group_count - 1) so no team is orphaned
-        let valid_groups: Vec<String> = (0..cfg.group_count.clamp(1, 8))
-            .map(|i| ((b'A' + i as u8) as char).to_string())
-            .collect();
-        for (idx, t) in guard.teams.iter_mut().enumerate() {
-            if !valid_groups.contains(&t.group) {
-                t.group = valid_groups[idx % valid_groups.len()].clone();
+        } else {
+            if sync_mode == "SYNC_EXACT" && cfg.max_teams >= 2 {
+                sync_teams_to_target(&mut guard, cfg.max_teams as usize);
+            } else {
+                let g = guard.config.group_count.clamp(1, 8);
+                guard.config.teams_per_group =
+                    ((guard.teams.len() as f64) / (g as f64)).ceil().max(1.0) as u32;
             }
+            if cfg.discipline.eq_ignore_ascii_case("VALORANT") && guard.valorant_veto.step_count == 0 {
+                guard.valorant_veto.best_of = cfg.default_bo.clamp(1, 5);
+            }
+            rebuild_matches_for_current_config(&mut guard);
         }
-        let fmt_upper = cfg.format.to_uppercase();
-        let base_format = match fmt_upper.as_str() {
-            "RR_TO_SE" | "RR_TO_DE" | "ROUND_ROBIN" => "RR",
-            "GSL_TO_DE" | "TRIPLE_ELIM" => "DE",
-            other => other,
+
+        let final_count = if is_tft {
+            guard.tft.players.len()
+        } else {
+            guard.teams.len()
         };
-        guard.matches = rebuild_matches_for_format(&guard.teams, cfg.group_count, cfg.default_bo, base_format);
+
+        let audit_target = guard.config.name.clone();
+        let audit_detail = format!(
+            "{} · {} {} · {} bảng · Thể thức {} (sync={})",
+            guard.config.discipline,
+            final_count,
+            if is_tft { "kỳ thủ" } else { "đội" },
+            guard.config.group_count,
+            guard.config.format,
+            sync_mode
+        );
         push_audit(
             &mut guard,
             "Admin/Producer",
             RoleTier::Admin,
             "THIẾT LẬP GIẢI ĐẤU",
-            &cfg.name,
-            &format!(
-                "{} · {} bảng · {}+{} người · Thể thức {}",
-                cfg.discipline, cfg.group_count, cfg.main_players, cfg.sub_players, cfg.format
-            ),
+            &audit_target,
+            &audit_detail,
             None,
         );
-    }
+        (final_count, sync_mode)
+    };
     shared.persist_and_broadcast();
-    Json(json!({ "ok": true }))
+    Json(json!({ "ok": true, "syncedCount": synced_count, "syncMode": mode_used }))
 }
 
 #[derive(Deserialize)]
@@ -1793,12 +2040,17 @@ async fn switch_discipline(
                 guard.config.sub_players = 2;
                 guard.config.format = "DE".to_string();
                 guard.config.default_bo = 3;
+                guard.config.max_teams = guard.teams.len().max(2) as u32;
+                if guard.valorant_veto.step_count == 0 {
+                    guard.valorant_veto.best_of = 3;
+                }
                 guard.meta_stats = vec![
                     MetaStat { name: "Jett".into(), role: "Duelist".into(), picks: 16, bans: 0, win_rate: 58.2 },
                     MetaStat { name: "Omen".into(), role: "Controller".into(), picks: 18, bans: 0, win_rate: 61.5 },
                     MetaStat { name: "Sova".into(), role: "Initiator".into(), picks: 14, bans: 0, win_rate: 55.0 },
                     MetaStat { name: "Cypher".into(), role: "Sentinel".into(), picks: 13, bans: 0, win_rate: 59.4 },
                 ];
+                rebuild_matches_for_current_config(&mut guard);
             }
             "TFT" => {
                 guard.config.name = req
@@ -1806,13 +2058,17 @@ async fn switch_discipline(
                     .unwrap_or_else(|| "PEC TFT OPEN".to_string());
                 guard.config.main_players = 1;
                 guard.config.sub_players = 0;
-                guard.config.format = "LOBBY_8_CHECKMATE".to_string();
+                guard.config.format = "TFT_CHECKMATE_20".to_string();
                 guard.config.default_bo = 1;
+                guard.config.max_teams = guard.tft.players.len().max(8) as u32;
                 guard.meta_stats = vec![
                     MetaStat { name: "Học Viện".into(), role: "Tộc/Hệ".into(), picks: 21, bans: 0, win_rate: 64.0 },
                     MetaStat { name: "Chinh Phục".into(), role: "Tộc/Hệ".into(), picks: 18, bans: 0, win_rate: 58.5 },
                     MetaStat { name: "Phù Thủy".into(), role: "Tộc/Hệ".into(), picks: 15, bans: 0, win_rate: 52.0 },
                 ];
+                if guard.tft.lobbies.is_empty() {
+                    rebuild_tft_lobbies_in_place(&mut guard);
+                }
             }
             _ => {
                 guard.config.name = req
@@ -1822,6 +2078,8 @@ async fn switch_discipline(
                 guard.config.sub_players = 2;
                 guard.config.format = "DE".to_string();
                 guard.config.default_bo = 3;
+                guard.config.max_teams = guard.teams.len().max(2) as u32;
+                rebuild_matches_for_current_config(&mut guard);
             }
         }
         let cfg_name = guard.config.name.clone();
@@ -2366,6 +2624,448 @@ async fn create_incident_handler(
     Json(json!({ "ok": true, "id": id, "timestamp": ts }))
 }
 
+/* ==================== TEAM CRUD (LIEN_QUAN / VALORANT) & TFT PLAYER CRUD ==================== */
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayerInput {
+    id: Option<String>,
+    name: String,
+    student_id: Option<String>,
+    ign: Option<String>,
+    uid: Option<String>,
+    role: Option<String>,
+    checked_in: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamUpsertReq {
+    name: String,
+    short_tag: String,
+    faculty: Option<String>,
+    group: Option<String>,
+    seed: Option<u32>,
+    captain_name: Option<String>,
+    captain_phone: Option<String>,
+    deposit_status: Option<String>,
+    checked_in: Option<bool>,
+    roster: Option<Vec<PlayerInput>>,
+    rebuild_bracket: Option<bool>,
+    sync_max_teams: Option<bool>,
+}
+
+async fn create_team_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<TeamUpsertReq>,
+) -> Json<Value> {
+    let name = req.name.trim().to_string();
+    let short_tag = req.short_tag.trim().to_uppercase();
+    if name.is_empty() || short_tag.is_empty() {
+        return Json(json!({ "ok": false, "message": "Tên đội và Tag ngắn không được để trống." }));
+    }
+
+    let created_id = {
+        let mut guard = shared.app.write().unwrap();
+        let idx = guard.teams.len() + 1;
+        let id = format!("team-{}", rand::thread_rng().gen_range(100000..999999));
+        let code = format!("T{:02}", idx);
+        let qr_token = format!("PEC-QR-{}-{}", code, rand::thread_rng().gen_range(100000..999999));
+        let qr_sig = sign_qr_token(&qr_token);
+        let valid_groups: Vec<String> = (0..guard.config.group_count.clamp(1, 8))
+            .map(|i| ((b'A' + i as u8) as char).to_string())
+            .collect();
+        let group = req
+            .group
+            .filter(|g| valid_groups.contains(g))
+            .unwrap_or_else(|| valid_groups[(idx - 1) % valid_groups.len()].clone());
+        let seed = req.seed.unwrap_or(idx as u32);
+        let deposit_req = guard.config.deposit_per_team;
+        let dep_status = req.deposit_status.unwrap_or_else(|| "UNPAID".to_string());
+        let deposit_paid = if dep_status == "PAID" { deposit_req } else { 0 };
+        let roster: Vec<Player> = match req.roster {
+            Some(list) if !list.is_empty() => list
+                .into_iter()
+                .enumerate()
+                .map(|(i, p)| Player {
+                    id: p.id.unwrap_or_else(|| format!("{}-p{}", id, i + 1)),
+                    name: p.name,
+                    student_id: p.student_id.unwrap_or_default(),
+                    ign: p.ign.unwrap_or_default(),
+                    uid: p.uid.unwrap_or_default(),
+                    role: p.role.unwrap_or_else(|| if i < 5 { "MAIN".to_string() } else { "SUB".to_string() }),
+                    checked_in: p.checked_in.unwrap_or(false),
+                })
+                .collect(),
+            _ => (1..=guard.config.main_players.clamp(1, 5))
+                .map(|i| Player {
+                    id: format!("{}-p{}", id, i),
+                    name: format!("Thành viên {}", i),
+                    student_id: String::new(),
+                    ign: format!("{}_P{}", short_tag, i),
+                    uid: String::new(),
+                    role: "MAIN".to_string(),
+                    checked_in: false,
+                })
+                .collect(),
+        };
+
+        let team = Team {
+            id: id.clone(),
+            code,
+            name: name.clone(),
+            short_tag: short_tag.clone(),
+            faculty: req.faculty.unwrap_or_else(|| "Chưa phân khoa".to_string()),
+            group,
+            seed,
+            captain_name: req.captain_name.unwrap_or_else(|| "Đội trưởng".to_string()),
+            captain_phone: req.captain_phone.unwrap_or_default(),
+            qr_token,
+            qr_sig,
+            checked_in: req.checked_in.unwrap_or(false),
+            checked_in_at: None,
+            checked_in_by: None,
+            checked_in_ip: None,
+            checked_in_ip_status: None,
+            seat_id: None,
+            deposit_paid,
+            deposit_required: deposit_req,
+            penalty_total: 0,
+            deposit_status: dep_status,
+            wins: 0,
+            losses: 0,
+            points: 0,
+            roster,
+        };
+        guard.teams.push(team);
+        if req.sync_max_teams.unwrap_or(true) {
+            guard.config.max_teams = guard.teams.len() as u32;
+        }
+        if req.rebuild_bracket.unwrap_or(true) && !guard.config.discipline.eq_ignore_ascii_case("TFT") {
+            rebuild_matches_for_current_config(&mut guard);
+        }
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Producer,
+            "THÊM ĐỘI TUYỂN",
+            &short_tag,
+            &format!("Đã thêm đội [{}] {}", short_tag, name),
+            None,
+        );
+        id
+    };
+
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "id": created_id }))
+}
+
+async fn update_team_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+    Json(req): Json<TeamUpsertReq>,
+) -> Json<Value> {
+    let mut found = false;
+    {
+        let mut guard = shared.app.write().unwrap();
+        let dep_req = guard.config.deposit_per_team;
+        let team_name = req.name.trim().to_string();
+        let short_tag = req.short_tag.trim().to_uppercase();
+        if let Some(t) = guard.teams.iter_mut().find(|x| x.id == id) {
+            found = true;
+            if !team_name.is_empty() {
+                t.name = team_name.clone();
+            }
+            if !short_tag.is_empty() {
+                t.short_tag = short_tag.clone();
+            }
+            if let Some(fac) = req.faculty {
+                t.faculty = fac;
+            }
+            if let Some(grp) = req.group {
+                t.group = grp;
+            }
+            if let Some(seed) = req.seed {
+                t.seed = seed;
+            }
+            if let Some(cap) = req.captain_name {
+                t.captain_name = cap;
+            }
+            if let Some(phone) = req.captain_phone {
+                t.captain_phone = phone;
+            }
+            if let Some(ci) = req.checked_in {
+                t.checked_in = ci;
+            }
+            if let Some(ds) = req.deposit_status {
+                t.deposit_status = ds.clone();
+                if ds == "PAID" && t.deposit_paid < dep_req {
+                    t.deposit_paid = dep_req;
+                } else if ds == "UNPAID" {
+                    t.deposit_paid = 0;
+                }
+            }
+            if let Some(list) = req.roster {
+                t.roster = list
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, p)| Player {
+                        id: p.id.unwrap_or_else(|| format!("{}-p{}", id, i + 1)),
+                        name: p.name,
+                        student_id: p.student_id.unwrap_or_default(),
+                        ign: p.ign.unwrap_or_default(),
+                        uid: p.uid.unwrap_or_default(),
+                        role: p.role.unwrap_or_else(|| if i < 5 { "MAIN".to_string() } else { "SUB".to_string() }),
+                        checked_in: p.checked_in.unwrap_or(false),
+                    })
+                    .collect();
+            }
+        }
+        if found {
+            if req.rebuild_bracket.unwrap_or(false) && !guard.config.discipline.eq_ignore_ascii_case("TFT") {
+                rebuild_matches_for_current_config(&mut guard);
+            }
+            push_audit(
+                &mut guard,
+                "Admin/Producer",
+                RoleTier::Producer,
+                "CẬP NHẬT ĐỘI TUYỂN",
+                &short_tag,
+                &format!("Đã chỉnh sửa đội [{}] {}", short_tag, team_name),
+                None,
+            );
+        }
+    }
+    if !found {
+        return Json(json!({ "ok": false, "message": "Không tìm thấy đội tuyển." }));
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+async fn delete_team_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let mut removed_name = String::new();
+    {
+        let mut guard = shared.app.write().unwrap();
+        if let Some(pos) = guard.teams.iter().position(|t| t.id == id) {
+            let t = guard.teams.remove(pos);
+            removed_name = format!("[{}] {}", t.short_tag, t.name);
+            for s in &mut guard.seats {
+                if s.team_id.as_deref() == Some(id.as_str()) {
+                    s.team_id = None;
+                    s.status = "EMPTY".to_string();
+                }
+            }
+            guard.config.max_teams = guard.teams.len().max(2) as u32;
+            if !guard.config.discipline.eq_ignore_ascii_case("TFT") {
+                rebuild_matches_for_current_config(&mut guard);
+            }
+            push_audit(
+                &mut guard,
+                "Admin/Producer",
+                RoleTier::Producer,
+                "XÓA ĐỘI TUYỂN",
+                &removed_name,
+                "Đã xóa đội tuyển, giải phóng ghế ngồi và cập nhật nhánh đấu",
+                None,
+            );
+        }
+    }
+    if removed_name.is_empty() {
+        return Json(json!({ "ok": false, "message": "Không tìm thấy đội tuyển cần xóa." }));
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncCountReq {
+    target_count: Option<u32>,
+    mode: String, // "SYNC_EXACT" | "ADOPT_ACTUAL"
+}
+
+async fn sync_teams_count_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<SyncCountReq>,
+) -> Json<Value> {
+    let final_count = {
+        let mut guard = shared.app.write().unwrap();
+        let mode = req.mode.to_uppercase();
+        if mode == "ADOPT_ACTUAL" {
+            let n = guard.teams.len().max(2) as u32;
+            guard.config.max_teams = n;
+            let g = guard.config.group_count.clamp(1, 8);
+            guard.config.teams_per_group = ((n as f64) / (g as f64)).ceil().max(1.0) as u32;
+        } else {
+            let target = req.target_count.unwrap_or(guard.config.max_teams) as usize;
+            sync_teams_to_target(&mut guard, target);
+        }
+        rebuild_matches_for_current_config(&mut guard);
+        let n = guard.teams.len();
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Producer,
+            "ĐỒNG BỘ SỐ ĐỘI",
+            &format!("{} đội", n),
+            &format!("Chế độ {} -> khớp Thiết lập & Vận hành ({} đội)", mode, n),
+            None,
+        );
+        n
+    };
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "teamCount": final_count }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TftPlayerUpsertReq {
+    name: String,
+    riot_id: String,
+    student_id: Option<String>,
+    faculty: Option<String>,
+}
+
+async fn create_tft_player_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<TftPlayerUpsertReq>,
+) -> Json<Value> {
+    let name = req.name.trim().to_string();
+    let riot_id = req.riot_id.trim().to_string();
+    if name.is_empty() || riot_id.is_empty() {
+        return Json(json!({ "ok": false, "message": "Tên tuyển thủ và Riot ID không được để trống." }));
+    }
+    let id = format!("tft-p-{}", rand::thread_rng().gen_range(100000..999999));
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.tft.players.push(TftPlayer {
+            id: id.clone(),
+            name: name.clone(),
+            student_id: req.student_id.unwrap_or_default(),
+            riot_id: riot_id.clone(),
+            faculty: req.faculty.unwrap_or_else(|| "Phenikaa TFT".to_string()),
+            total_points: 0,
+            top1_count: 0,
+            top4_count: 0,
+            placements: Vec::new(),
+            checkmate_eligible: false,
+            is_champion: false,
+        });
+        if guard.config.discipline.eq_ignore_ascii_case("TFT") {
+            guard.config.max_teams = guard.tft.players.len() as u32;
+        }
+        rebuild_tft_lobbies_in_place(&mut guard);
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Producer,
+            "THÊM KỲ THỦ TFT",
+            &riot_id,
+            &format!("Đã thêm kỳ thủ {} ({})", name, riot_id),
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "id": id }))
+}
+
+async fn update_tft_player_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+    Json(req): Json<TftPlayerUpsertReq>,
+) -> Json<Value> {
+    let mut found = false;
+    {
+        let mut guard = shared.app.write().unwrap();
+        if let Some(p) = guard.tft.players.iter_mut().find(|x| x.id == id) {
+            found = true;
+            if !req.name.trim().is_empty() {
+                p.name = req.name.trim().to_string();
+            }
+            if !req.riot_id.trim().is_empty() {
+                p.riot_id = req.riot_id.trim().to_string();
+            }
+            if let Some(sid) = req.student_id {
+                p.student_id = sid;
+            }
+            if let Some(fac) = req.faculty {
+                p.faculty = fac;
+            }
+        }
+    }
+    if !found {
+        return Json(json!({ "ok": false, "message": "Không tìm thấy kỳ thủ TFT." }));
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+async fn delete_tft_player_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let mut removed = false;
+    {
+        let mut guard = shared.app.write().unwrap();
+        if let Some(pos) = guard.tft.players.iter().position(|p| p.id == id) {
+            let p = guard.tft.players.remove(pos);
+            removed = true;
+            if guard.config.discipline.eq_ignore_ascii_case("TFT") {
+                guard.config.max_teams = guard.tft.players.len().max(8) as u32;
+            }
+            rebuild_tft_lobbies_in_place(&mut guard);
+            push_audit(
+                &mut guard,
+                "Admin/Producer",
+                RoleTier::Producer,
+                "XÓA KỲ THỦ TFT",
+                &p.riot_id,
+                &format!("Đã xóa kỳ thủ {} và chia lại Lobby TFT", p.name),
+                None,
+            );
+        }
+    }
+    if !removed {
+        return Json(json!({ "ok": false, "message": "Không tìm thấy kỳ thủ TFT cần xóa." }));
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true }))
+}
+
+async fn sync_tft_players_count_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<SyncCountReq>,
+) -> Json<Value> {
+    let final_count = {
+        let mut guard = shared.app.write().unwrap();
+        let mode = req.mode.to_uppercase();
+        if mode == "ADOPT_ACTUAL" {
+            guard.config.max_teams = guard.tft.players.len().max(8) as u32;
+            rebuild_tft_lobbies_in_place(&mut guard);
+        } else {
+            let target = req.target_count.unwrap_or(guard.config.max_teams) as usize;
+            sync_tft_players_to_target(&mut guard, target);
+        }
+        let n = guard.tft.players.len();
+        let lobby_n = guard.tft.lobbies.len();
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Producer,
+            "ĐỒNG BỘ KỲ THỦ TFT",
+            &format!("{} kỳ thủ", n),
+            &format!("Chế độ {} -> đồng bộ {} kỳ thủ & chia lại {} Lobby", mode, n, lobby_n),
+            None,
+        );
+        n
+    };
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "playerCount": final_count }))
+}
+
 /// P0 Security Middleware: Enforces Bearer Session Token & RBAC tier on all protected API routes.
 async fn require_auth_middleware(
     State(shared): State<Arc<SharedServerState>>,
@@ -2454,6 +3154,8 @@ async fn require_auth_middleware(
 
     // Admin or Producer routes
     let producer_or_admin = path.starts_with("/api/tournament/")
+        || path.starts_with("/api/teams")
+        || path.starts_with("/api/tft/players")
         || path.starts_with("/api/import")
         || path.starts_with("/api/draw/")
         || path.starts_with("/api/deposits/")
@@ -2493,6 +3195,12 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         .route("/api/accounts/{id}", put(update_account).delete(delete_account))
         .route("/api/tournament/setup", post(setup_tournament))
         .route("/api/tournament/switch-discipline", post(switch_discipline))
+        .route("/api/teams", post(create_team_handler))
+        .route("/api/teams/sync-count", post(sync_teams_count_handler))
+        .route("/api/teams/{id}", put(update_team_handler).delete(delete_team_handler))
+        .route("/api/tft/players", post(create_tft_player_handler))
+        .route("/api/tft/players/sync-count", post(sync_tft_players_count_handler))
+        .route("/api/tft/players/{id}", put(update_tft_player_handler).delete(delete_tft_player_handler))
         .route("/api/google-form/config", post(save_google_form_config))
         .route("/api/google-form/create", post(create_google_form_via_factory))
         .route("/api/import", post(import_teams_handler))

@@ -89,7 +89,7 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
         key={m.id}
         onClick={() => openModal(m)}
         style={{ left: x, top: y, width: CARD_W, height: CARD_H }}
-        className={`absolute rounded-2xl p-2.5 flex flex-col justify-between transition-all duration-200 border backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] ${
+        className={`absolute rounded-2xl p-2.5 flex flex-col justify-between transition-colors duration-150 border shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] ${
           !obsMode && canOperate
             ? `cursor-pointer hover:-translate-y-0.5 ${theme.cardBorder}`
             : ""

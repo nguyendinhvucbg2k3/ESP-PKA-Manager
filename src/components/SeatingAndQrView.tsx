@@ -47,7 +47,7 @@ export function SeatingMapView({ state, user }: Props) {
         key={seat.id}
         type="button"
         onClick={() => setSelected(seat)}
-        className={`w-full text-left p-2.5 rounded-xl border border-white/10 border-l-4 ${borderCls} backdrop-blur-md transition hover:-translate-y-0.5 ${
+        className={`w-full text-left p-2.5 rounded-xl border border-white/10 border-l-4 ${borderCls} transition-colors hover:border-white/25 ${
           seat.status === "ISSUE"
             ? "bg-rose-950/45 border-rose-500/45"
             : seat.status === "PLAYING"
