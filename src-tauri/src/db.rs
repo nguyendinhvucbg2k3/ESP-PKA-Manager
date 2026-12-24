@@ -277,13 +277,15 @@ pub fn create_sqlite_backup(path: &Path) -> Option<String> {
 
 pub fn create_seed_state() -> AppState {
     let lan_ip = detect_lan_ip();
+    let root_pw = std::env::var("PEC_ROOT_PASSWORD")
+        .unwrap_or_else(|_| "PEC_ADMIN_2026".to_string());
 
     let accounts = vec![
         Account {
             id: "acc-admin".to_string(),
             name: "Thạc Nguyễn Đình Vũ".to_string(),
             username: "admin_veloce".to_string(),
-            password_hash: hash_password("admin_veloce", "Nguyendinhvucbgk28@"),
+            password_hash: hash_password("admin_veloce", &root_pw),
             title: "System Admin · Trưởng BTC Phenikaa Esports Club".to_string(),
             tier: RoleTier::Admin,
             department: "ALL".to_string(),
@@ -499,6 +501,7 @@ pub fn create_seed_state() -> AppState {
             teams_per_group: 8,
             default_bo: 3,
             deposit_per_team: 200000,
+            ruleset_config: None,
         },
         accounts,
         recovery_requests: Vec::new(),
@@ -622,6 +625,7 @@ pub fn create_seed_state() -> AppState {
             detail: "Khởi động SQLite nhúng & máy chủ Axum LAN/4G thành công.".into(),
             ip: Some("127.0.0.1".into()),
         }],
+        incident_logs: Vec::new(),
         last_backup_at: None,
         active_sessions: HashMap::new(),
     }

@@ -14,10 +14,11 @@ use crate::network::{
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        ConnectInfo, Path, Query, State,
+        ConnectInfo, Path, Query, Request, State,
     },
     http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{get, post, put},
     Json, Router,
 };
@@ -699,12 +700,41 @@ async fn setup_tournament(
                 t.deposit_paid = cfg.deposit_per_team;
             }
         }
-        guard.matches = rebuild_matches_for_format(&guard.teams, cfg.group_count, cfg.default_bo, &cfg.format);
+        // Sync TFT checkmate threshold/flag if rulesetConfig provides them
+        if let Some(ref rs) = cfg.ruleset_config {
+            if let Some(en) = rs.get("tftCheckmateEnabled").and_then(|v| v.as_bool()) {
+                guard.tft.checkmate_enabled = en;
+            }
+            if let Some(th) = rs.get("tftCheckmateThreshold").and_then(|v| v.as_u64()) {
+                guard.tft.checkmate_threshold = th as u32;
+            }
+            let cm_en = guard.tft.checkmate_enabled;
+            let cm_th = guard.tft.checkmate_threshold;
+            for p in &mut guard.tft.players {
+                p.checkmate_eligible = cm_en && p.total_points >= cm_th;
+            }
+        }
+        // Normalize team groups into valid groups A..(A + group_count - 1) so no team is orphaned
+        let valid_groups: Vec<String> = (0..cfg.group_count.clamp(1, 8))
+            .map(|i| ((b'A' + i as u8) as char).to_string())
+            .collect();
+        for (idx, t) in guard.teams.iter_mut().enumerate() {
+            if !valid_groups.contains(&t.group) {
+                t.group = valid_groups[idx % valid_groups.len()].clone();
+            }
+        }
+        let fmt_upper = cfg.format.to_uppercase();
+        let base_format = match fmt_upper.as_str() {
+            "RR_TO_SE" | "RR_TO_DE" | "ROUND_ROBIN" => "RR",
+            "GSL_TO_DE" | "TRIPLE_ELIM" => "DE",
+            other => other,
+        };
+        guard.matches = rebuild_matches_for_format(&guard.teams, cfg.group_count, cfg.default_bo, base_format);
         push_audit(
             &mut guard,
             "Admin/Producer",
             RoleTier::Admin,
-            "KÊ KHAI THÔNG TIN GIẢI",
+            "THIẾT LẬP GIẢI ĐẤU",
             &cfg.name,
             &format!(
                 "{} · {} bảng · {}+{} người · Thể thức {}",
@@ -1170,6 +1200,8 @@ struct MatchScoreReq {
     approve_now: Option<bool>,
     actor_name: Option<String>,
     map_scores: Option<Vec<MapScore>>,
+    picked_heroes_a: Option<Vec<String>>,
+    picked_heroes_b: Option<Vec<String>>,
 }
 
 async fn update_match_score(
@@ -1190,18 +1222,19 @@ async fn update_match_score(
             if let Some(ms) = req.map_scores {
                 m.map_scores = ms;
             }
+            if let Some(ha) = req.picked_heroes_a {
+                m.picked_heroes_a = ha;
+            }
+            if let Some(hb) = req.picked_heroes_b {
+                m.picked_heroes_b = hb;
+            }
             m.score_a = req.score_a;
             m.score_b = req.score_b;
             m.updated_by = Some(actor.clone());
             match_code = m.code.clone();
 
-            if let Some(st) = req.status {
-                if st == "LIVE" {
-                    // Auto-focus OBS scoreboard on the newly started LIVE match
-                    // (handled after mutable borrow below)
-                }
-                m.status = st;
-            } else if approve {
+            let is_completed = approve || req.status.as_deref() == Some("COMPLETED");
+            if is_completed {
                 m.status = "COMPLETED".to_string();
                 let winner = if req.score_a >= req.score_b {
                     m.team_a_id.clone()
@@ -1225,6 +1258,8 @@ async fn update_match_score(
                 {
                     lose_target = Some((next_id, slot, l_id));
                 }
+            } else if let Some(st) = req.status {
+                m.status = st;
             } else {
                 m.status = "PENDING_APPROVAL".to_string();
             }
@@ -2045,17 +2080,17 @@ async fn tft_config_handler(
         let mut guard = shared.app.write().unwrap();
         if req.reset_all.unwrap_or(false) {
             guard.tft = create_default_tft_state();
-        } else {
-            if let Some(en) = req.checkmate_enabled {
-                guard.tft.checkmate_enabled = en;
-                let th = guard.tft.checkmate_threshold;
-                for p in &mut guard.tft.players {
-                    p.checkmate_eligible = en && p.total_points >= th;
-                }
-            }
-            if let Some(th) = req.checkmate_threshold {
-                guard.tft.checkmate_threshold = th;
-            }
+        }
+        if let Some(en) = req.checkmate_enabled {
+            guard.tft.checkmate_enabled = en;
+        }
+        if let Some(th) = req.checkmate_threshold {
+            guard.tft.checkmate_threshold = th;
+        }
+        let en = guard.tft.checkmate_enabled;
+        let th = guard.tft.checkmate_threshold;
+        for p in &mut guard.tft.players {
+            p.checkmate_eligible = en && p.total_points >= th;
         }
     }
     shared.persist_and_broadcast();
@@ -2210,7 +2245,55 @@ async fn swiss_next_round_handler(State(shared): State<Arc<SharedServerState>>) 
     let added = {
         let mut guard = shared.app.write().unwrap();
         let bo = guard.config.default_bo;
-        let new_matches = generate_next_swiss_round(&guard.teams, &guard.matches, bo);
+        let w_target = guard
+            .config
+            .ruleset_config
+            .as_ref()
+            .and_then(|v| v.get("swissWinsToQualify"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(3) as u32;
+        let l_target = guard
+            .config
+            .ruleset_config
+            .as_ref()
+            .and_then(|v| v.get("swissLossesToEliminate"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(3) as u32;
+        let decider_bo = guard
+            .config
+            .ruleset_config
+            .as_ref()
+            .and_then(|v| v.get("swissDeciderBo"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(5) as u32;
+
+        // Track current W-L per team to auto-elevate decider matches to BO5
+        let mut wl: HashMap<String, (u32, u32)> = HashMap::new();
+        for m in &guard.matches {
+            if m.bracket_side == "SWISS" && m.status == "COMPLETED" {
+                if let (Some(a), Some(b)) = (&m.team_a_id, &m.team_b_id) {
+                    let a_won = m.winner_id.as_deref() == Some(a.as_str()) || m.score_a > m.score_b;
+                    let ea = wl.entry(a.clone()).or_insert((0, 0));
+                    if a_won { ea.0 += 1; } else { ea.1 += 1; }
+                    let eb = wl.entry(b.clone()).or_insert((0, 0));
+                    if a_won { eb.1 += 1; } else { eb.0 += 1; }
+                }
+            }
+        }
+
+        let mut new_matches = generate_next_swiss_round(&guard.teams, &guard.matches, bo);
+        for m in &mut new_matches {
+            let (wa, la) = m.team_a_id.as_ref().and_then(|id| wl.get(id)).copied().unwrap_or((0, 0));
+            let (wb, lb) = m.team_b_id.as_ref().and_then(|id| wl.get(id)).copied().unwrap_or((0, 0));
+            if wa >= w_target.saturating_sub(1)
+                || la >= l_target.saturating_sub(1)
+                || wb >= w_target.saturating_sub(1)
+                || lb >= l_target.saturating_sub(1)
+            {
+                m.best_of = bo.max(decider_bo);
+            }
+        }
+
         let cnt = new_matches.len();
         if cnt > 0 {
             let next_r = new_matches[0].round;
@@ -2221,7 +2304,7 @@ async fn swiss_next_round_handler(State(shared): State<Arc<SharedServerState>>) 
                 RoleTier::Producer,
                 "SINH VÒNG SWISS TIẾP THEO",
                 &format!("Vòng {}", next_r),
-                &format!("Ghép {} cặp đấu cùng hiệu số không lặp đối thủ.", cnt),
+                &format!("Ghép {} cặp đấu cùng hiệu số không lặp đối thủ (tự nâng BO{} trận quyết định).", cnt, decider_bo),
                 None,
             );
         }
@@ -2240,14 +2323,168 @@ async fn swiss_next_round_handler(State(shared): State<Arc<SharedServerState>>) 
     }))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateIncidentReq {
+    match_id: String,
+    match_code: String,
+    incident_type: String,
+    detail: String,
+    actor_name: Option<String>,
+}
+
+async fn create_incident_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(req): Json<CreateIncidentReq>,
+) -> Json<Value> {
+    let ts = chrono::Local::now().format("%H:%M:%S %d/%m").to_string();
+    let id = format!("inc-{}", rand::thread_rng().gen_range(100000..999999));
+    let actor = req.actor_name.unwrap_or_else(|| "Trọng tài".to_string());
+    {
+        let mut guard = shared.app.write().unwrap();
+        let entry = IncidentLog {
+            id: id.clone(),
+            match_id: req.match_id.clone(),
+            match_code: req.match_code.clone(),
+            incident_type: req.incident_type.clone(),
+            detail: req.detail.clone(),
+            actor_name: actor.clone(),
+            timestamp: ts.clone(),
+        };
+        guard.incident_logs.insert(0, entry);
+        push_audit(
+            &mut guard,
+            &actor,
+            RoleTier::Leader,
+            &format!("SỰ CỐ TRẬN ({})", req.incident_type),
+            &req.match_code,
+            &req.detail,
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "id": id, "timestamp": ts }))
+}
+
+/// P0 Security Middleware: Enforces Bearer Session Token & RBAC tier on all protected API routes.
+async fn require_auth_middleware(
+    State(shared): State<Arc<SharedServerState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let path = req.uri().path().to_string();
+    let bearer = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer ").or_else(|| s.strip_prefix("bearer ")))
+        .map(|s| s.trim().to_string());
+
+    let query_token = req.uri().query().and_then(|q| {
+        q.split('&').find_map(|pair| {
+            let mut it = pair.splitn(2, '=');
+            if it.next() == Some("token") {
+                it.next().map(|v| v.to_string())
+            } else {
+                None
+            }
+        })
+    });
+
+    let token = match bearer.or(query_token) {
+        Some(t) if !t.is_empty() => t,
+        _ => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({
+                    "ok": false,
+                    "message": "Chưa đăng nhập hoặc thiếu Bearer Token xác thực."
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let account_id = {
+        let sessions = shared.sessions.read().unwrap();
+        sessions.get(&token).cloned()
+    };
+
+    let tier = match account_id {
+        Some(aid) => {
+            let guard = shared.app.read().unwrap();
+            guard
+                .accounts
+                .iter()
+                .find(|a| a.id == aid && a.active)
+                .map(|a| a.tier.clone())
+        }
+        None => None,
+    };
+
+    let tier = match tier {
+        Some(t) => t,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({
+                    "ok": false,
+                    "message": "Phiên đăng nhập đã hết hạn hoặc tài khoản bị khóa."
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    // Admin-only routes
+    let admin_only = path.starts_with("/api/accounts")
+        || path.starts_with("/api/network/")
+        || path.starts_with("/api/backup")
+        || path.starts_with("/api/auth/recovery/");
+    if admin_only && tier != RoleTier::Admin {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "ok": false,
+                "message": "Chỉ System Admin (Cấp 1) mới có quyền thực hiện thao tác này."
+            })),
+        )
+            .into_response();
+    }
+
+    // Admin or Producer routes
+    let producer_or_admin = path.starts_with("/api/tournament/")
+        || path.starts_with("/api/import")
+        || path.starts_with("/api/draw/")
+        || path.starts_with("/api/deposits/")
+        || path.starts_with("/api/google-form/");
+    if producer_or_admin && tier == RoleTier::Leader {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "ok": false,
+                "message": "Cần quyền Producer (Cấp 2) hoặc System Admin (Cấp 1)."
+            })),
+        )
+            .into_response();
+    }
+
+    next.run(req).await
+}
+
 pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -> Router {
-    let api = Router::new()
+    let public_api = Router::new()
         .route("/api/health", get(health_check))
         .route("/api/state", get(get_state))
         .route("/api/auth/login", post(login_handler))
         .route("/api/auth/me", get(session_me))
         .route("/api/auth/logout", post(logout_handler))
         .route("/api/auth/forgot", post(forgot_password_handler))
+        .route("/api/checkin/lookup", get(qr_checkin_lookup))
+        .route("/api/checkin/confirm", post(qr_checkin_confirm))
+        .route("/ws", get(ws_handler));
+
+    let protected_api = Router::new()
         .route("/api/auth/recovery/{id}/reset", post(resolve_recovery_handler))
         .route("/api/network/refresh", post(refresh_network))
         .route("/api/network/whitelist", post(update_whitelist))
@@ -2266,11 +2503,10 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         .route("/api/tft/submit-lobby", post(tft_submit_lobby))
         .route("/api/tft/reseed", post(tft_reseed_lobbies))
         .route("/api/tft/config", post(tft_config_handler))
-        .route("/api/checkin/lookup", get(qr_checkin_lookup))
-        .route("/api/checkin/confirm", post(qr_checkin_confirm))
         .route("/api/seats/{id}", post(update_seat))
         .route("/api/matches/{id}/score", post(update_match_score))
         .route("/api/bracket/swiss-next", post(swiss_next_round_handler))
+        .route("/api/incidents", post(create_incident_handler))
         .route("/api/deposits/penalty", post(apply_penalty))
         .route("/api/deposits/toggle-paid", post(toggle_deposit_paid))
         .route("/api/deposits/refund", post(mark_refunded))
@@ -2285,7 +2521,13 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         .route("/api/backup", post(manual_backup))
         .route("/api/backup/export-json", get(export_backup_json))
         .route("/api/backup/import-json", post(import_backup_json))
-        .route("/ws", get(ws_handler))
+        .layer(middleware::from_fn_with_state(
+            shared.clone(),
+            require_auth_middleware,
+        ));
+
+    let api = public_api
+        .merge(protected_api)
         .with_state(shared)
         .layer(CorsLayer::permissive());
 

@@ -2,8 +2,10 @@ import React, { useMemo, useState } from "react";
 import {
   CheckCircle2,
   Crosshair,
+  Lock,
   Play,
   Plus,
+  ShieldAlert,
   Shuffle,
   Swords,
   Table2,
@@ -17,7 +19,13 @@ import { apiPost, getApiBase } from "../api";
 import { FORMAT_META, VALORANT_MAPS, getGameTheme } from "../theme";
 import { TreeBracketView } from "./TreeBracketView";
 import { useExternalLink } from "./ExternalLinkGuard";
-import { TacticalOptic } from "./fragma/TacticalGlass";
+import { LiveStatusPill, TacticalOptic } from "./fragma/TacticalGlass";
+import {
+  calculateBountyPayout,
+  computeBuchholzMap,
+  getFormatDefinition,
+  resolveVctSubgroupTiebreaker,
+} from "../engine/tournamentRules";
 
 interface Props {
   state: AppState;
@@ -27,6 +35,8 @@ interface Props {
 }
 
 interface StandingRow {
+  teamId: string;
+  seed: number;
   team: Team;
   played: number;
   wins: number;
@@ -36,20 +46,25 @@ interface StandingRow {
   roundsWon: number;
   roundsLost: number;
   points: number;
+  buchholz: number;
 }
 
-/** Computes game-specific standings (MOBA game diff vs VALORANT VCT round diff) */
+/** Computes game-specific standings (MOBA game diff, Swiss Buchholz, and VALORANT VCT recursive subgroup tie-breaker) */
 export function computeStandings(
   teams: Team[],
   matches: MatchNode[],
-  filterGroup?: string
+  filterGroup?: string,
+  useSubgroupTiebreaker = false
 ): StandingRow[] {
   const relevantTeams = filterGroup
     ? teams.filter((t) => t.group === filterGroup)
     : teams;
+  const buchholzMap = computeBuchholzMap(matches);
   const map = new Map<string, StandingRow>();
   for (const t of relevantTeams) {
     map.set(t.id, {
+      teamId: t.id,
+      seed: t.seed,
       team: t,
       played: 0,
       wins: 0,
@@ -59,6 +74,7 @@ export function computeStandings(
       roundsWon: 0,
       roundsLost: 0,
       points: 0,
+      buchholz: buchholzMap[t.id] || 0,
     });
   }
 
@@ -95,9 +111,26 @@ export function computeStandings(
     }
   }
 
-  return Array.from(map.values()).sort((a, b) => {
+  const allRows = Array.from(map.values());
+
+  if (useSubgroupTiebreaker) {
+    // Group by primary match points, then apply recursive VCT subgroup tie-breaker within each tied bucket
+    const byPoints = new Map<number, StandingRow[]>();
+    for (const r of allRows) {
+      byPoints.set(r.points, [...(byPoints.get(r.points) || []), r]);
+    }
+    const keys = Array.from(byPoints.keys()).sort((a, b) => b - a);
+    const resolved: StandingRow[] = [];
+    for (const k of keys) {
+      resolved.push(...resolveVctSubgroupTiebreaker(byPoints.get(k)!, matches, 0));
+    }
+    return resolved;
+  }
+
+  return allRows.sort((a, b) => {
     if (b.points !== a.points) return b.points - a.points;
     if (b.wins !== a.wins) return b.wins - a.wins;
+    if (b.buchholz !== a.buchholz) return b.buchholz - a.buchholz;
     const rdDiffB = b.roundsWon - b.roundsLost;
     const rdDiffA = a.roundsWon - a.roundsLost;
     if (rdDiffB !== rdDiffA) return rdDiffB - rdDiffA;
@@ -148,7 +181,58 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
   const [scoreA, setScoreA] = useState<number>(match.scoreA);
   const [scoreB, setScoreB] = useState<number>(match.scoreB);
   const [mapScores, setMapScores] = useState<MapScore[]>(initialMaps);
+  const [pickedHeroesA, setPickedHeroesA] = useState<string[]>(match.pickedHeroesA || []);
+  const [pickedHeroesB, setPickedHeroesB] = useState<string[]>(match.pickedHeroesB || []);
+  const [heroInputA, setHeroInputA] = useState("");
+  const [heroInputB, setHeroInputB] = useState("");
+  const [incidentNote, setIncidentNote] = useState("");
+  const [incidentBusy, setIncidentBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const matchIncidents = useMemo(
+    () => (state.incidentLogs || []).filter((inc) => inc.matchId === match.id),
+    [state.incidentLogs, match.id]
+  );
+
+  const addHeroLock = (side: "A" | "B") => {
+    const raw = (side === "A" ? heroInputA : heroInputB).trim();
+    if (!raw) return;
+    const names = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (side === "A") {
+      setPickedHeroesA((prev) => Array.from(new Set([...prev, ...names])));
+      setHeroInputA("");
+    } else {
+      setPickedHeroesB((prev) => Array.from(new Set([...prev, ...names])));
+      setHeroInputB("");
+    }
+  };
+
+  const logIncident = async (
+    incidentType: "TAC_TIMEOUT" | "TECH_PAUSE" | "CHRONOBREAK" | "REMAKE"
+  ) => {
+    setIncidentBusy(true);
+    try {
+      const defaultLabels: Record<typeof incidentType, string> = {
+        TAC_TIMEOUT: "Tạm dừng chiến thuật (Tactical Timeout)",
+        TECH_PAUSE: "Tạm dừng kỹ thuật (Technical Pause)",
+        CHRONOBREAK: "Tua ngược trạng thái (Chronobreak)",
+        REMAKE: "Đấu lại ván (Remake)",
+      };
+      await apiPost("/api/incidents", {
+        matchId: match.id,
+        matchCode: match.code,
+        incidentType,
+        detail: incidentNote.trim() || defaultLabels[incidentType],
+        actorName: user?.name || "Trọng tài",
+      });
+      setIncidentNote("");
+    } finally {
+      setIncidentBusy(false);
+    }
+  };
 
   const recalcSeriesFromMaps = (nextMaps: MapScore[]) => {
     setMapScores(nextMaps);
@@ -174,6 +258,8 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
         approveNow,
         actorName: user?.name || "BTC",
         mapScores: isVal ? mapScores : undefined,
+        pickedHeroesA: !isVal ? pickedHeroesA : undefined,
+        pickedHeroesB: !isVal ? pickedHeroesB : undefined,
       });
       onClose();
     } finally {
@@ -182,6 +268,15 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
   };
 
   const winTarget = Math.ceil(match.bestOf / 2);
+  const ruleset = state.config.rulesetConfig || {};
+  const bounty =
+    !isVal && ruleset.bountyHunterEnabled
+      ? calculateBountyPayout(scoreA, scoreB, ruleset.bountyLeg || 1)
+      : null;
+  const isGame7Unlock =
+    !isVal && match.bestOf >= 7 && scoreA === 3 && scoreB === 3 && (ruleset.globalBanPick ?? true);
+  const hasOvertimeMap =
+    isVal && mapScores.some((ms) => ms.scoreA >= 12 && ms.scoreB >= 12);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
@@ -205,6 +300,40 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Dynamic Format Rules Context Bar */}
+        <div className="relative flex flex-wrap items-center gap-1.5">
+          {!isVal && (ruleset.globalBanPick ?? true) && (
+            <LiveStatusPill
+              tone={isGame7Unlock ? "amber" : "accent"}
+              pulse={isGame7Unlock}
+              value={
+                isGame7Unlock
+                  ? "VÁN 7 (3-3): MỞ KHÓA NORMAL BAN-PICK!"
+                  : "Global Ban-Pick · Khóa tướng theo từng đội"
+              }
+            />
+          )}
+          {bounty && (
+            <LiveStatusPill
+              tone="emerald"
+              label="Bounty Hunter:"
+              value={`Thắng +${bounty.winnerM}M · Thua +${bounty.loserM}M VNĐ`}
+            />
+          )}
+          {isVal && (
+            <LiveStatusPill
+              tone={hasOvertimeMap ? "amber" : "rose"}
+              pulse={hasOvertimeMap}
+              label={hasOvertimeMap ? "OT 12-12 RESET:" : "Timeout:"}
+              value={
+                hasOvertimeMap
+                  ? `Reg=0 · OT ${ruleset.valTacTimeoutOt ?? 1}×${ruleset.valTacTimeoutSec ?? 60}s`
+                  : `${ruleset.valTacTimeoutReg ?? 2}×${ruleset.valTacTimeoutSec ?? 60}s + ${ruleset.valTacTimeoutOt ?? 1} OT`
+              }
+            />
+          )}
         </div>
 
         {/* Series Scoreboard Header */}
@@ -387,6 +516,165 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
           </div>
         )}
 
+        {/* AoV Global Ban-Pick Hero Lock Tracker */}
+        {!isVal && (ruleset.globalBanPick ?? true) && (
+          <div className="space-y-2.5 p-3.5 rounded-2xl bg-black/35 border border-amber-400/25">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-mono font-bold text-amber-200 flex items-center gap-1.5 uppercase tracking-wider">
+                <Lock className="w-3.5 h-3.5 text-amber-400" />
+                Global Ban-Pick · Tướng đã khóa theo đội
+              </div>
+              {isGame7Unlock && (
+                <span className="px-2 py-0.5 rounded bg-amber-400/25 text-amber-200 text-[10px] font-mono font-bold">
+                  VÁN 7 · RESET TOÀN BỘ
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Team A Locked Heroes */}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-mono text-sky-300 font-bold">
+                  {tA?.shortTag || "Đội A"} ({pickedHeroesA.length} tướng)
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={heroInputA}
+                    onChange={(e) => setHeroInputA(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addHeroLock("A");
+                      }
+                    }}
+                    placeholder="VD: Murad, Liliana..."
+                    className="flex-1 bg-[#0A1324] border border-white/15 rounded-lg px-2 py-1 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addHeroLock("A")}
+                    className="px-2 py-1 rounded-lg bg-sky-500/25 hover:bg-sky-500/40 text-sky-200 text-xs font-bold"
+                  >
+                    +
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {pickedHeroesA.map((h) => (
+                    <span
+                      key={h}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-[10px] font-mono text-sky-200"
+                    >
+                      {h}
+                      <button
+                        type="button"
+                        onClick={() => setPickedHeroesA((prev) => prev.filter((x) => x !== h))}
+                        className="hover:text-rose-300"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Team B Locked Heroes */}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-mono text-rose-300 font-bold">
+                  {tB?.shortTag || "Đội B"} ({pickedHeroesB.length} tướng)
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={heroInputB}
+                    onChange={(e) => setHeroInputB(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addHeroLock("B");
+                      }
+                    }}
+                    placeholder="VD: Florentino, Elsu..."
+                    className="flex-1 bg-[#0A1324] border border-white/15 rounded-lg px-2 py-1 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addHeroLock("B")}
+                    className="px-2 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-xs font-bold"
+                  >
+                    +
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {pickedHeroesB.map((h) => (
+                    <span
+                      key={h}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/30 text-[10px] font-mono text-rose-200"
+                    >
+                      {h}
+                      <button
+                        type="button"
+                        onClick={() => setPickedHeroesB((prev) => prev.filter((x) => x !== h))}
+                        className="hover:text-rose-300"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Referee Incident & Chronobreak Logger */}
+        <div className="space-y-2 p-3.5 rounded-2xl bg-black/35 border border-white/10">
+          <div className="text-[11px] font-mono font-bold text-veloce-silver flex items-center gap-1.5 uppercase tracking-wider">
+            <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
+            Nhật ký Trọng tài (Timeout · Tech Pause · Chronobreak · Remake)
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <input
+              type="text"
+              value={incidentNote}
+              onChange={(e) => setIncidentNote(e.target.value)}
+              placeholder="Ghi chú nhanh (VD: Đội A xin Tac Timeout phút 12...)"
+              className="flex-1 min-w-[180px] bg-[#0A1324] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+            />
+            {(
+              [
+                ["TAC_TIMEOUT", "Tac Timeout", "bg-sky-500/20 text-sky-200 border-sky-400/30"],
+                ["TECH_PAUSE", "Tech Pause", "bg-amber-500/20 text-amber-200 border-amber-400/30"],
+                ["CHRONOBREAK", "Chronobreak", "bg-purple-500/20 text-purple-200 border-purple-400/30"],
+                ["REMAKE", "Remake", "bg-rose-500/20 text-rose-200 border-rose-400/30"],
+              ] as const
+            ).map(([code, lbl, cls]) => (
+              <button
+                key={code}
+                type="button"
+                disabled={incidentBusy}
+                onClick={() => logIncident(code)}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-mono font-bold transition hover:brightness-125 disabled:opacity-40 ${cls}`}
+              >
+                + {lbl}
+              </button>
+            ))}
+          </div>
+          {matchIncidents.length > 0 && (
+            <div className="max-h-24 overflow-y-auto space-y-1 pt-1">
+              {matchIncidents.slice(0, 5).map((inc) => (
+                <div
+                  key={inc.id}
+                  className="flex items-center justify-between gap-2 text-[11px] font-mono bg-white/[0.04] px-2.5 py-1 rounded-lg border border-white/[0.06]"
+                >
+                  <span className="text-amber-300 font-bold shrink-0">[{inc.incidentType}]</span>
+                  <span className="text-veloce-frost truncate flex-1">{inc.detail}</span>
+                  <span className="text-veloce-muted shrink-0">{inc.timestamp}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Action Buttons */}
         <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-white/10">
           <button
@@ -421,13 +709,21 @@ export function FormatCompetitionView({
   const theme = getGameTheme(state.config.discipline);
   const isVal = theme.id === "VALORANT";
   const canOperate = canDo(user, "OPS_CORE");
+  const activeFmt = getFormatDefinition(state.config.discipline, state.config.format);
+  const ruleset = { ...activeFmt.defaultRuleset, ...(state.config.rulesetConfig || {}) };
 
   const [group, setGroup] = useState<string>(state.led.activeBracketGroup || "A");
   const [editing, setEditing] = useState<MatchNode | null>(null);
   const [swissMsg, setSwissMsg] = useState<string | null>(null);
 
-  // For SE / DE when NOT in standingsOnly mode, delegate to the game-themed SVG TreeBracketView
-  if (!standingsOnly && format !== "RR" && format !== "ROUND_ROBIN" && format !== "SWISS") {
+  const isRoundRobinFormat =
+    format === "RR" ||
+    format === "ROUND_ROBIN" ||
+    format === "RR_TO_SE" ||
+    format === "RR_TO_DE";
+
+  // For SE / DE / GSL / TRIPLE_ELIM when NOT in standingsOnly mode, delegate to the game-themed SVG TreeBracketView
+  if (!standingsOnly && !isRoundRobinFormat && format !== "SWISS") {
     return <TreeBracketView state={state} user={user} obsMode={obsMode} />;
   }
 
@@ -443,8 +739,14 @@ export function FormatCompetitionView({
   }, [state.matches, isSwiss, activeGroup]);
 
   const standings = useMemo(
-    () => computeStandings(state.teams, scopedMatches, isSwiss ? undefined : activeGroup),
-    [state.teams, scopedMatches, isSwiss, activeGroup]
+    () =>
+      computeStandings(
+        state.teams,
+        scopedMatches,
+        isSwiss ? undefined : activeGroup,
+        isVal && (ruleset.valSubgroupTiebreaker ?? true)
+      ),
+    [state.teams, scopedMatches, isSwiss, activeGroup, isVal, ruleset.valSubgroupTiebreaker]
   );
 
   const rounds = useMemo(() => {
@@ -476,8 +778,13 @@ export function FormatCompetitionView({
     });
   }, [isSwiss, standings]);
 
-  const qualifyCut = isSwiss ? Math.ceil(standings.length / 2) : 2;
-  const fmtInfo = FORMAT_META[format] || FORMAT_META.DE;
+  const qualifyCut = isSwiss ? Math.ceil(standings.length / 2) : ruleset.advancePerGroup ?? 2;
+  const fmtInfo = FORMAT_META[format] || {
+    code: activeFmt.code,
+    name: activeFmt.name,
+    short: activeFmt.shortName,
+    desc: activeFmt.summary,
+  };
 
   return (
     <div className="space-y-5">
@@ -485,7 +792,7 @@ export function FormatCompetitionView({
       {!obsMode && (
         <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-wrap items-center justify-between gap-4">
           <TacticalOptic accent={theme.opticAccent} />
-          <div className="relative space-y-1">
+          <div className="relative space-y-1.5">
             <div className={`text-[11px] font-mono uppercase tracking-[0.2em] font-bold ${theme.accentText}`}>
               {theme.fullName} · {fmtInfo.short}
             </div>
@@ -499,7 +806,29 @@ export function FormatCompetitionView({
                 ? "Bảng đấu Thụy Sĩ (Swiss System)"
                 : `Vòng bảng Tính điểm — Bảng ${activeGroup}`}
             </h1>
-            <p className="text-xs text-veloce-silver">{theme.tagline}</p>
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {theme.id === "LIEN_QUAN" && (ruleset.globalBanPick ?? true) && (
+                <LiveStatusPill
+                  tone="accent"
+                  value={`Global BP (${ruleset.game7Mode === "ULTIMATE_BATTLE" ? "V7 Chọn mù" : "V7 Normal BP"})`}
+                />
+              )}
+              {isSwiss && (
+                <LiveStatusPill
+                  tone="amber"
+                  value={`Buchholz TB · ${ruleset.swissWinsToQualify ?? 3}W/${ruleset.swissLossesToEliminate ?? 3}L · Quyết định BO${ruleset.swissDeciderBo ?? 5}`}
+                />
+              )}
+              {ruleset.bountyHunterEnabled && (
+                <LiveStatusPill
+                  tone="emerald"
+                  value={`Bounty Hunter (${ruleset.bountyLeg === 2 ? "80M Lượt về" : "50M Lượt đi"})`}
+                />
+              )}
+              {isVal && (ruleset.valSubgroupTiebreaker ?? true) && (
+                <LiveStatusPill tone="rose" value="VCT Subgroup Recursive Tie-breaker" />
+              )}
+            </div>
           </div>
 
           <div className="relative flex flex-wrap items-center gap-2">

@@ -159,6 +159,10 @@ pub struct MatchNode {
     pub updated_by: Option<String>,
     #[serde(default)]
     pub map_scores: Vec<MapScore>,
+    #[serde(default)]
+    pub picked_heroes_a: Vec<String>,
+    #[serde(default)]
+    pub picked_heroes_b: Vec<String>,
 }
 
 /* ==================== VALORANT MAP VETO ==================== */
@@ -352,6 +356,8 @@ pub struct TournamentConfig {
     pub teams_per_group: u32,
     pub default_bo: u32,
     pub deposit_per_team: i64,
+    #[serde(default)]
+    pub ruleset_config: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -409,10 +415,24 @@ pub struct AppState {
     pub led: LedConfig,
     pub live_draw: LiveDrawState,
     pub audit_logs: Vec<AuditLog>,
+    #[serde(default)]
+    pub incident_logs: Vec<IncidentLog>,
     pub last_backup_at: Option<String>,
     /// Persisted login sessions (token -> account_id) saved in SQLite & Turso Cloud, never exposed in PublicAppState
     #[serde(default)]
     pub active_sessions: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IncidentLog {
+    pub id: String,
+    pub match_id: String,
+    pub match_code: String,
+    pub incident_type: String, // TECH_PAUSE | TAC_TIMEOUT | CHRONOBREAK | REMAKE | PENALTY
+    pub detail: String,
+    pub actor_name: String,
+    pub timestamp: String,
 }
 
 /// Safe public snapshot broadcast over HTTP/WS (strips password_hash from accounts!)
@@ -439,6 +459,7 @@ pub struct PublicAppState {
     pub led: LedConfig,
     pub live_draw: LiveDrawState,
     pub audit_logs: Vec<AuditLog>,
+    pub incident_logs: Vec<IncidentLog>,
     pub last_backup_at: Option<String>,
 }
 
@@ -465,6 +486,7 @@ impl From<&AppState> for PublicAppState {
             led: s.led.clone(),
             live_draw: s.live_draw.clone(),
             audit_logs: s.audit_logs.clone(),
+            incident_logs: s.incident_logs.clone(),
             last_backup_at: s.last_backup_at.clone(),
         }
     }
