@@ -17,6 +17,7 @@ import { apiPost, getApiBase } from "../api";
 import { FORMAT_META, VALORANT_MAPS, getGameTheme } from "../theme";
 import { TreeBracketView } from "./TreeBracketView";
 import { useExternalLink } from "./ExternalLinkGuard";
+import { TacticalOptic } from "./fragma/TacticalGlass";
 
 interface Props {
   state: AppState;
@@ -183,13 +184,12 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
   const winTarget = Math.ceil(match.bestOf / 2);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
-      <div
-        className={`bg-[#0A1324] border ${theme.accentBorder} shadow-2xl rounded-2xl max-w-xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto`}
-      >
-        <div className="flex items-start justify-between gap-3">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
+      <div className="hud-card-active rounded-3xl max-w-xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto overflow-x-hidden">
+        <TacticalOptic accent={theme.opticAccent} />
+        <div className="relative flex items-start justify-between gap-3">
           <div>
-            <div className={`text-[11px] font-mono uppercase font-bold ${theme.accentText}`}>
+            <div className={`text-[11px] font-mono uppercase tracking-wider font-bold ${theme.accentText}`}>
               {theme.shortName} · {match.code} · {match.roundLabel} · BO{match.bestOf}
             </div>
             <h3 className="font-display text-xl font-bold text-white mt-0.5">
@@ -199,15 +199,16 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
             </h3>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-white/10 text-veloce-silver"
+            className="p-1.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-veloce-silver transition"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Series Scoreboard Header */}
-        <div className="grid grid-cols-11 gap-2 items-center p-4 rounded-2xl bg-veloce-abyss border border-white/10">
+        <div className="relative grid grid-cols-11 gap-2 items-center p-4 rounded-2xl bg-black/40 border border-white/10">
           <div className="col-span-5 text-center space-y-1.5">
             <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${theme.sideACls}`}>
               {theme.sideALabel}
@@ -482,14 +483,13 @@ export function FormatCompetitionView({
     <div className="space-y-5">
       {/* Header (hidden in OBS mode) */}
       {!obsMode && (
-        <div
-          className={`rounded-2xl p-5 border ${theme.accentBorder} bg-gradient-to-r ${theme.headerGradient} flex flex-wrap items-center justify-between gap-4`}
-        >
-          <div>
-            <div className={`text-[11px] font-mono uppercase tracking-widest font-bold ${theme.accentText}`}>
+        <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-wrap items-center justify-between gap-4">
+          <TacticalOptic accent={theme.opticAccent} />
+          <div className="relative space-y-1">
+            <div className={`text-[11px] font-mono uppercase tracking-[0.2em] font-bold ${theme.accentText}`}>
               {theme.fullName} · {fmtInfo.short}
             </div>
-            <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2 mt-0.5">
+            <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
               {isSwiss ? (
                 <Shuffle className={`w-6 h-6 ${theme.accentText}`} />
               ) : (
@@ -499,20 +499,21 @@ export function FormatCompetitionView({
                 ? "Bảng đấu Thụy Sĩ (Swiss System)"
                 : `Vòng bảng Tính điểm — Bảng ${activeGroup}`}
             </h1>
-            <p className="text-xs text-veloce-silver mt-1">{theme.tagline}</p>
+            <p className="text-xs text-veloce-silver">{theme.tagline}</p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex flex-wrap items-center gap-2">
             {!isSwiss && (
-              <div className="inline-flex rounded-xl bg-veloce-abyss/90 p-1 border border-white/10">
+              <div className="inline-flex rounded-xl bg-black/40 p-1 border border-white/10">
                 {groups.map((g) => (
                   <button
                     key={g}
+                    type="button"
                     onClick={() => setGroup(g)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition ${
                       activeGroup === g
-                        ? `${theme.accentBg} text-white shadow-glow`
-                        : "text-veloce-silver hover:text-white"
+                        ? "bg-[var(--accent-primary)] text-white shadow"
+                        : "text-veloce-muted hover:text-white"
                     }`}
                   >
                     Bảng {g}
@@ -523,32 +524,34 @@ export function FormatCompetitionView({
 
             {isSwiss && canOperate && (
               <button
+                type="button"
                 onClick={async () => {
                   const res = await apiPost<{ ok: boolean; message: string }>(
                     "/api/bracket/swiss-next"
                   );
                   setSwissMsg(res.message);
                 }}
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl ${theme.accentBg} text-white text-xs font-bold shadow-glow`}
+                className="tactical-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold"
               >
                 <Shuffle className="w-4 h-4" /> Sinh Vòng Swiss tiếp theo
               </button>
             )}
 
             <button
+              type="button"
               onClick={() =>
                 openExternal(`${getApiBase()}/obs/standings`, "OBS Bảng Xếp Hạng Live")
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs font-bold text-white transition"
             >
               <Tv className="w-4 h-4" /> Mở OBS Bảng Xếp Hạng
             </button>
           </div>
-        </div>
+        </section>
       )}
 
       {swissMsg && (
-        <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-xs text-emerald-200 font-semibold">
+        <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 text-xs text-emerald-200 font-semibold">
           {swissMsg}
         </div>
       )}
@@ -563,20 +566,20 @@ export function FormatCompetitionView({
             return (
               <div
                 key={rec}
-                className={`rounded-2xl p-3.5 border space-y-2 ${
+                className={`rounded-2xl p-3.5 border backdrop-blur-md space-y-2 transition ${
                   isQual
-                    ? "bg-emerald-950/45 border-emerald-400/60"
+                    ? "bg-emerald-950/40 border-emerald-400/50"
                     : isElim
-                    ? "bg-rose-950/45 border-rose-500/50"
-                    : `bg-[#0B172B]/90 ${theme.accentBorder}`
+                    ? "bg-rose-950/40 border-rose-500/45"
+                    : "hud-card"
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-display text-lg font-bold text-white">{rec}</span>
+                  <span className="font-display text-lg font-bold text-white tabular-nums">{rec}</span>
                   <span
-                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-bold ${
+                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md font-bold ${
                       isQual
-                        ? "bg-emerald-500 text-slate-950"
+                        ? "bg-emerald-400 text-slate-950"
                         : isElim
                         ? "bg-rose-500 text-white"
                         : "bg-white/10 text-veloce-silver"
@@ -589,7 +592,7 @@ export function FormatCompetitionView({
                   {rows.map((r) => (
                     <div
                       key={r.team.id}
-                      className="px-2 py-1 rounded-lg bg-veloce-abyss/80 text-[11px] font-semibold text-white truncate"
+                      className="px-2 py-1 rounded-lg bg-black/40 border border-white/[0.06] text-[11px] font-semibold text-white truncate"
                     >
                       [{r.team.shortTag}] {r.team.name}
                     </div>
@@ -602,22 +605,22 @@ export function FormatCompetitionView({
       )}
 
       {/* GAME-SPECIFIC STANDINGS TABLE */}
-      <div className={`rounded-2xl overflow-hidden border ${theme.accentBorder} bg-[#081224]/95`}>
-        <div className={`px-5 py-3.5 border-b border-white/10 bg-gradient-to-r ${theme.headerGradient} flex items-center justify-between`}>
+      <div className="hud-card rounded-3xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-white/10 bg-gradient-to-r from-[var(--accent-soft)] via-transparent to-transparent flex items-center justify-between">
           <div className="flex items-center gap-2 font-display text-lg font-bold text-white">
             <Trophy className={`w-5 h-5 ${theme.accentText}`} />
             {isSwiss
               ? `BẢNG TỔNG SẮP SWISS — ${theme.shortName}`
               : `BẢNG XẾP HẠNG BẢNG ${activeGroup} — ${theme.shortName}`}
           </div>
-          <span className="text-[11px] font-mono text-emerald-300">
+          <span className="text-[11px] font-mono text-emerald-300 font-semibold">
             Top {qualifyCut} vào vòng trong
           </span>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-veloce-abyss/90 font-mono uppercase text-veloce-muted border-b border-white/10">
+            <thead className="bg-black/35 font-mono uppercase text-veloce-muted border-b border-white/10">
               <tr>
                 <th className="px-4 py-3 w-14 text-center">#</th>
                 <th className="px-4 py-3">Đội tuyển</th>

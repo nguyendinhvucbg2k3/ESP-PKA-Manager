@@ -3,6 +3,7 @@ import { Crosshair, Ban, CheckCircle2, RotateCcw, Tv, Shield, Sword } from "luci
 import { Account, AppState, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
 import { useExternalLink } from "./ExternalLinkGuard";
+import { LiveStatusPill, TacticalOptic } from "./fragma/TacticalGlass";
 
 interface Props {
   state: AppState;
@@ -20,7 +21,11 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
 
   const activeTurnName = veto.currentTurn === "A" ? veto.teamAName : veto.teamBName;
 
-  const act = (mapName: string, action: "BAN" | "PICK" | "SET_SIDE", sidePick?: "ATTACK" | "DEFENSE") => {
+  const act = (
+    mapName: string,
+    action: "BAN" | "PICK" | "SET_SIDE",
+    sidePick?: "ATTACK" | "DEFENSE"
+  ) => {
     if (obsMode || !canOps) return;
     apiPost("/api/valorant/veto/action", { mapName, action, sidePick });
   };
@@ -37,62 +42,82 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
   return (
     <div className={obsMode ? "p-6" : "space-y-5"}>
       {!obsMode && (
-        <div className="hud-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="text-xs font-mono text-rose-400 uppercase tracking-widest">
+        <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <TacticalOptic accent="rgba(255, 70, 85, 0.24)" />
+          <div className="relative space-y-1">
+            <div className="text-[11px] font-mono font-bold text-[#FF4655] uppercase tracking-[0.2em]">
               VALORANT TOURNAMENT MODULE · RIOT ID (NAME#TAG)
             </div>
-            <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2 mt-0.5">
-              <Crosshair className="w-6 h-6 text-rose-400" />
+            <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
+              <Crosshair className="w-6 h-6 text-[#FF4655]" />
               Cấm / Chọn Bản đồ (Map Veto · BO{veto.bestOf})
             </h1>
-            <p className="text-xs text-veloce-muted mt-1">
-              Mọi thao tác BAN / PICK / Chọn phe Attack-Defense đồng bộ tức thì sang OBS Overlay (<code className="text-rose-300 font-mono">/obs/veto</code>).
+            <p className="text-xs text-veloce-silver">
+              Mọi thao tác BAN / PICK / Chọn phe Attack–Defense đồng bộ tức thì sang OBS Overlay (
+              <code className="text-rose-300 font-mono">/obs/veto</code>).
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={() => openExternal(`${getApiBase()}/obs/veto`, "OBS VALORANT Map Veto Live")}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs font-bold"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FF4655]/18 hover:bg-[#FF4655]/28 border border-[#FF4655]/45 text-rose-100 text-xs font-bold transition"
             >
               <Tv className="w-4 h-4" /> Mở OBS Map Veto
             </button>
           </div>
-        </div>
+        </section>
       )}
 
       {/* Setup bar (Desktop only) */}
       {!obsMode && (
         <div className="hud-card rounded-2xl p-4 flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[160px]">
-            <label className="text-[11px] font-mono text-veloce-muted">Đội A</label>
+            <label className="block text-[10px] font-mono font-semibold uppercase tracking-wider text-veloce-muted mb-1">
+              Đội A (Seed cao hơn)
+            </label>
             <input
               value={teamA}
               onChange={(e) => setTeamA(e.target.value)}
-              className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+              className="tactical-input w-full rounded-xl px-3.5 py-2 text-xs"
             />
           </div>
           <div className="flex-1 min-w-[160px]">
-            <label className="text-[11px] font-mono text-veloce-muted">Đội B</label>
+            <label className="block text-[10px] font-mono font-semibold uppercase tracking-wider text-veloce-muted mb-1">
+              Đội B
+            </label>
             <input
               value={teamB}
               onChange={(e) => setTeamB(e.target.value)}
-              className="mt-1 w-full bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+              className="tactical-input w-full rounded-xl px-3.5 py-2 text-xs"
             />
           </div>
-          <select
-            value={bestOf}
-            onChange={(e) => setBestOf(Number(e.target.value))}
-            className="bg-veloce-abyss border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white"
-          >
-            <option value={1}>BO1</option>
-            <option value={3}>BO3</option>
-            <option value={5}>BO5</option>
-          </select>
+          <div>
+            <label className="block text-[10px] font-mono font-semibold uppercase tracking-wider text-veloce-muted mb-1">
+              Thể thức
+            </label>
+            <div className="inline-flex p-1 rounded-xl bg-black/40 border border-white/10">
+              {[1, 3, 5].map((bo) => (
+                <button
+                  key={bo}
+                  type="button"
+                  onClick={() => setBestOf(bo)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition ${
+                    bestOf === bo
+                      ? "bg-[#FF4655] text-white shadow"
+                      : "text-veloce-muted hover:text-white"
+                  }`}
+                >
+                  BO{bo}
+                </button>
+              ))}
+            </div>
+          </div>
           <button
+            type="button"
             onClick={resetVeto}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-veloce-blue text-white text-xs font-bold"
+            className="tactical-btn-primary inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold"
           >
             <RotateCcw className="w-3.5 h-3.5" /> Khởi tạo / Reset Veto
           </button>
@@ -100,15 +125,20 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
       )}
 
       {/* Turn Banner */}
-      <div className="p-4 rounded-2xl bg-[#0B1D3A]/95 border border-rose-500/40 flex flex-wrap items-center justify-between gap-3">
-        <div className="font-display text-lg font-bold text-white">
-          <span className="text-veloce-cyan">{veto.teamAName}</span>
-          <span className="mx-3 text-rose-400">VS</span>
+      <div className="hud-card rounded-2xl px-5 py-4 border-[#FF4655]/35 flex flex-wrap items-center justify-between gap-3">
+        <div className="font-display text-lg sm:text-xl font-bold text-white flex items-center gap-3">
+          <span className="text-sky-300">{veto.teamAName}</span>
+          <span className="px-2 py-0.5 rounded-md bg-[#FF4655]/20 border border-[#FF4655]/40 text-xs font-mono text-rose-200">
+            VS
+          </span>
           <span className="text-amber-300">{veto.teamBName}</span>
         </div>
-        <div className="px-3.5 py-1.5 rounded-full bg-rose-500/20 border border-rose-400/50 text-xs font-mono text-rose-200 font-bold">
-          LƯỢT HIỆN TẠI: {activeTurnName} (BO{veto.bestOf})
-        </div>
+        <LiveStatusPill
+          tone="rose"
+          pulse
+          label="LƯỢT HIỆN TẠI:"
+          value={`${activeTurnName} (BO${veto.bestOf})`}
+        />
       </div>
 
       {/* 7-Map Visual Veto Grid */}
@@ -121,24 +151,24 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
           return (
             <div
               key={m.name}
-              className={`rounded-2xl p-4 flex flex-col justify-between min-h-[210px] border transition ${
+              className={`relative rounded-2xl p-4 flex flex-col justify-between min-h-[224px] border backdrop-blur-md transition-all duration-200 overflow-hidden ${
                 isBanned
-                  ? "bg-slate-950/80 border-rose-500/40 opacity-55"
+                  ? "bg-black/55 border-rose-500/25 opacity-55"
                   : isPicked
-                  ? "bg-emerald-950/50 border-emerald-400 shadow-glow"
+                  ? "bg-gradient-to-b from-emerald-500/18 via-[#0B1D2C]/90 to-[#060E1B]/95 border-emerald-400/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_12px_28px_-10px_rgba(16,185,129,0.35)]"
                   : isDecider
-                  ? "bg-amber-950/50 border-amber-400 shadow-glow"
-                  : "bg-[#0D1E3B]/92 border-white/15 hover:border-veloce-cyan"
+                  ? "bg-gradient-to-b from-amber-400/20 via-[#1A1610]/90 to-[#080E1A]/95 border-amber-400/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_12px_28px_-10px_rgba(245,158,11,0.35)]"
+                  : "hud-card hover:border-white/25 hover:-translate-y-0.5"
               }`}
             >
               <div>
                 <div className="flex items-center justify-between text-[10px] font-mono">
                   <span
-                    className={`px-2 py-0.5 rounded font-bold ${
+                    className={`px-2 py-0.5 rounded-md font-bold tracking-wider ${
                       isBanned
-                        ? "bg-rose-500/25 text-rose-300"
+                        ? "bg-rose-500/20 border border-rose-400/30 text-rose-300"
                         : isPicked
-                        ? "bg-emerald-500 text-slate-950"
+                        ? "bg-emerald-400 text-slate-950"
                         : isDecider
                         ? "bg-amber-400 text-slate-950"
                         : "bg-white/10 text-veloce-silver"
@@ -146,18 +176,35 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
                   >
                     {m.status}
                   </span>
-                  {m.order && <span className="text-veloce-muted">#{m.order}</span>}
+                  {m.order && (
+                    <span className="text-veloce-muted font-bold tabular-nums">
+                      #{m.order}
+                    </span>
+                  )}
                 </div>
-                <h3 className="font-display text-2xl font-bold text-white mt-3 uppercase tracking-wider">
+
+                <h3
+                  className={`font-display text-2xl font-bold mt-3.5 uppercase tracking-wider ${
+                    isBanned ? "text-veloce-muted line-through decoration-rose-400/70" : "text-white"
+                  }`}
+                >
                   {m.name}
                 </h3>
+
                 {m.actedBy && (
-                  <div className="text-[11px] font-mono text-veloce-silver mt-1 truncate">
-                    Bởi: {m.actedBy}
+                  <div className="text-[11px] font-mono text-veloce-silver mt-1.5 truncate">
+                    Bởi: <span className="text-white font-semibold">{m.actedBy}</span>
                   </div>
                 )}
+
                 {m.sidePick && (
-                  <div className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-veloce-blue/30 text-veloce-cyan text-[11px] font-mono font-bold">
+                  <div
+                    className={`mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold ${
+                      m.sidePick === "ATTACK"
+                        ? "bg-[#FF4655]/20 border-[#FF4655]/45 text-rose-200"
+                        : "bg-sky-500/20 border-sky-400/45 text-sky-200"
+                    }`}
+                  >
                     {m.sidePick === "ATTACK" ? (
                       <Sword className="w-3 h-3" />
                     ) : (
@@ -169,45 +216,51 @@ export function ValorantVetoView({ state, user, obsMode = false }: Props) {
               </div>
 
               {!obsMode && canOps && (
-                <div className="pt-3 space-y-1.5">
+                <div className="pt-4 space-y-1.5">
                   {m.status === "AVAILABLE" ? (
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
+                        type="button"
                         onClick={() => act(m.name, "BAN")}
-                        className="py-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500 text-rose-200 hover:text-white text-xs font-bold flex items-center justify-center gap-1"
+                        className="py-1.5 rounded-xl bg-rose-500/20 hover:bg-[#FF4655] border border-rose-400/35 text-rose-200 hover:text-white text-xs font-bold flex items-center justify-center gap-1 transition active:scale-[0.97]"
                       >
                         <Ban className="w-3 h-3" /> BAN
                       </button>
                       <button
+                        type="button"
                         onClick={() => act(m.name, "PICK")}
-                        className="py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500 text-emerald-200 hover:text-slate-950 text-xs font-bold flex items-center justify-center gap-1"
+                        className="py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-400 border border-emerald-400/35 text-emerald-200 hover:text-slate-950 text-xs font-bold flex items-center justify-center gap-1 transition active:scale-[0.97]"
                       >
                         <CheckCircle2 className="w-3 h-3" /> PICK
                       </button>
                     </div>
-                  ) : (isPicked || isDecider) && (
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        onClick={() => act(m.name, "SET_SIDE", "ATTACK")}
-                        className={`py-1 rounded-lg text-[10px] font-mono font-bold border ${
-                          m.sidePick === "ATTACK"
-                            ? "bg-rose-500 text-white border-rose-400"
-                            : "bg-white/5 text-veloce-silver border-white/10"
-                        }`}
-                      >
-                        ATK
-                      </button>
-                      <button
-                        onClick={() => act(m.name, "SET_SIDE", "DEFENSE")}
-                        className={`py-1 rounded-lg text-[10px] font-mono font-bold border ${
-                          m.sidePick === "DEFENSE"
-                            ? "bg-veloce-cyan text-slate-950 border-veloce-cyan"
-                            : "bg-white/5 text-veloce-silver border-white/10"
-                        }`}
-                      >
-                        DEF
-                      </button>
-                    </div>
+                  ) : (
+                    (isPicked || isDecider) && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => act(m.name, "SET_SIDE", "ATTACK")}
+                          className={`py-1.5 rounded-xl text-[10px] font-mono font-bold border transition ${
+                            m.sidePick === "ATTACK"
+                              ? "bg-[#FF4655] text-white border-[#FF4655]"
+                              : "bg-white/5 hover:bg-white/12 text-veloce-silver border-white/10"
+                          }`}
+                        >
+                          ATK
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => act(m.name, "SET_SIDE", "DEFENSE")}
+                          className={`py-1.5 rounded-xl text-[10px] font-mono font-bold border transition ${
+                            m.sidePick === "DEFENSE"
+                              ? "bg-sky-400 text-slate-950 border-sky-300"
+                              : "bg-white/5 hover:bg-white/12 text-veloce-silver border-white/10"
+                          }`}
+                        >
+                          DEF
+                        </button>
+                      </div>
+                    )
                   )}
                 </div>
               )}
