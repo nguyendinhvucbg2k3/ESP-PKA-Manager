@@ -5,6 +5,7 @@ import { apiPost, getApiBase } from "../api";
 import { FORMAT_META, getGameTheme } from "../theme";
 import { GameScoreModal } from "./FormatCompetitionView";
 import { useExternalLink } from "./ExternalLinkGuard";
+import { TacticalOptic } from "./fragma/TacticalGlass";
 
 interface Props {
   state: AppState;
@@ -32,12 +33,20 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
   const activeGroup = obsMode ? state.led.activeBracketGroup || "A" : group;
   const groupMatches = state.matches.filter((m) => m.group === activeGroup);
 
-  const u1 = groupMatches.filter((m) => m.bracketSide === "UPPER" && m.round === 1).sort((a, b) => a.slotIndex - b.slotIndex);
-  const u2 = groupMatches.filter((m) => m.bracketSide === "UPPER" && m.round === 2).sort((a, b) => a.slotIndex - b.slotIndex);
+  const u1 = groupMatches
+    .filter((m) => m.bracketSide === "UPPER" && m.round === 1)
+    .sort((a, b) => a.slotIndex - b.slotIndex);
+  const u2 = groupMatches
+    .filter((m) => m.bracketSide === "UPPER" && m.round === 2)
+    .sort((a, b) => a.slotIndex - b.slotIndex);
   const u3 = groupMatches.filter((m) => m.bracketSide === "UPPER" && m.round === 3);
 
-  const l1 = groupMatches.filter((m) => m.bracketSide === "LOWER" && m.round === 1).sort((a, b) => a.slotIndex - b.slotIndex);
-  const l2 = groupMatches.filter((m) => m.bracketSide === "LOWER" && m.round === 2).sort((a, b) => a.slotIndex - b.slotIndex);
+  const l1 = groupMatches
+    .filter((m) => m.bracketSide === "LOWER" && m.round === 1)
+    .sort((a, b) => a.slotIndex - b.slotIndex);
+  const l2 = groupMatches
+    .filter((m) => m.bracketSide === "LOWER" && m.round === 2)
+    .sort((a, b) => a.slotIndex - b.slotIndex);
   const l3 = groupMatches.filter((m) => m.bracketSide === "LOWER" && m.round === 3);
 
   // Exact node coordinates for SVG tree connectors
@@ -56,7 +65,12 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
     setEditing(m);
   };
 
-  const renderNode = (m: MatchNode | undefined, x: number, y: number, accent = "primary") => {
+  const renderNode = (
+    m: MatchNode | undefined,
+    x: number,
+    y: number,
+    accent: "primary" | "lower" = "primary"
+  ) => {
     if (!m) return null;
     const tA = getTeam(m.teamAId);
     const tB = getTeam(m.teamBId);
@@ -75,38 +89,36 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
         key={m.id}
         onClick={() => openModal(m)}
         style={{ left: x, top: y, width: CARD_W, height: CARD_H }}
-        className={`absolute rounded-xl p-2.5 flex flex-col justify-between transition border ${
-          !obsMode && canOperate ? `cursor-pointer ${theme.cardBorder}` : ""
+        className={`absolute rounded-2xl p-2.5 flex flex-col justify-between transition-all duration-200 border backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] ${
+          !obsMode && canOperate
+            ? `cursor-pointer hover:-translate-y-0.5 ${theme.cardBorder}`
+            : ""
         } ${
           isLive
             ? isVal
-              ? "bg-[#2A0E16]/95 border-[#FF4655] shadow-glow"
-              : "bg-[#0D2754]/95 border-emerald-400 shadow-glow"
+              ? "bg-[#2A0E16]/90 border-[#FF4655] shadow-[0_0_24px_-6px_rgba(255,70,85,0.55)]"
+              : "bg-[#0D2754]/92 border-emerald-400 shadow-[0_0_24px_-6px_rgba(16,185,129,0.45)]"
             : isDone
             ? isVal
-              ? "bg-[#16131E]/95 border-[#FF4655]/55"
-              : "bg-[#0B1D3A]/95 border-veloce-cyan/50"
-            : accent === "purple"
-            ? "bg-[#121633]/90 border-purple-400/35"
-            : isVal
-            ? "bg-[#111622]/92 border-white/15"
-            : "bg-[#0B1D3A]/90 border-white/15"
+              ? "bg-[#15131E]/90 border-[#FF4655]/45"
+              : "bg-[#0C1D38]/90 border-sky-400/40"
+            : accent === "lower"
+            ? "bg-[#131A2C]/88 border-amber-400/30"
+            : "bg-[#0B1930]/88 border-white/12"
         }`}
       >
         <div className="flex items-center justify-between text-[10px] font-mono">
           <span
-            className={
-              accent === "purple"
-                ? "text-purple-300 font-bold"
-                : `${theme.accentText} font-bold`
-            }
+            className={`truncate ${
+              accent === "lower" ? "text-amber-300 font-bold" : `${theme.accentText} font-bold`
+            }`}
           >
             {m.code} {mapSummary ? `· ${mapSummary}` : `· ${m.seatCode ?? "TBD"}`}
           </span>
           <span
-            className={`px-1.5 py-0.5 rounded ${
+            className={`px-1.5 py-0.5 rounded-md shrink-0 ${
               isLive
-                ? "bg-emerald-500 text-slate-950 font-bold"
+                ? "bg-emerald-400 text-slate-950 font-bold"
                 : m.status === "PENDING_APPROVAL"
                 ? "bg-amber-400 text-slate-950 font-bold"
                 : "bg-white/10 text-veloce-silver"
@@ -118,28 +130,32 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
 
         <div className="space-y-1">
           <div
-            className={`flex items-center justify-between px-2 py-0.5 rounded text-xs ${
+            className={`flex items-center justify-between px-2 py-0.5 rounded-lg text-xs ${
               m.winnerId && m.winnerId === m.teamAId
                 ? isVal
                   ? "bg-[#FF4655]/25 text-rose-100 font-bold"
                   : "bg-emerald-500/20 text-emerald-200 font-bold"
-                : "bg-veloce-abyss/70 text-white"
+                : "bg-black/40 text-white"
             }`}
           >
             <span className="truncate">{tA ? `[${tA.shortTag}] ${tA.name}` : "Chờ đội..."}</span>
-            <span className={`font-mono font-bold ml-2 ${theme.scoreText}`}>{m.scoreA}</span>
+            <span className={`font-mono font-bold tabular-nums ml-2 ${theme.scoreText}`}>
+              {m.scoreA}
+            </span>
           </div>
           <div
-            className={`flex items-center justify-between px-2 py-0.5 rounded text-xs ${
+            className={`flex items-center justify-between px-2 py-0.5 rounded-lg text-xs ${
               m.winnerId && m.winnerId === m.teamBId
                 ? isVal
                   ? "bg-[#FF4655]/25 text-rose-100 font-bold"
                   : "bg-emerald-500/20 text-emerald-200 font-bold"
-                : "bg-veloce-abyss/70 text-white"
+                : "bg-black/40 text-white"
             }`}
           >
             <span className="truncate">{tB ? `[${tB.shortTag}] ${tB.name}` : "Chờ đội..."}</span>
-            <span className={`font-mono font-bold ml-2 ${theme.scoreText}`}>{m.scoreB}</span>
+            <span className={`font-mono font-bold tabular-nums ml-2 ${theme.scoreText}`}>
+              {m.scoreB}
+            </span>
           </div>
         </div>
       </div>
@@ -151,39 +167,47 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
     return `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`;
   };
 
-  const groups = Array.from({ length: Math.min(8, Math.max(1, state.config.groupCount)) }, (_, i) =>
-    String.fromCharCode(65 + i)
+  const groups = Array.from(
+    { length: Math.min(8, Math.max(1, state.config.groupCount)) },
+    (_, i) => String.fromCharCode(65 + i)
   );
 
   return (
     <div className={obsMode ? "p-4" : "space-y-5"}>
       {!obsMode && (
-        <div className={`rounded-2xl p-5 border ${theme.accentBorder} bg-gradient-to-r ${theme.headerGradient} flex flex-col lg:flex-row lg:items-center justify-between gap-4`}>
-          <div>
-            <div className={`text-[11px] font-mono uppercase tracking-widest font-bold ${theme.accentText}`}>
+        <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <TacticalOptic accent={theme.opticAccent} />
+
+          <div className="relative space-y-1">
+            <div
+              className={`text-[11px] font-mono uppercase tracking-[0.2em] font-bold ${theme.accentText}`}
+            >
               {theme.fullName} · {(FORMAT_META[format] || FORMAT_META.DE).short}
             </div>
-            <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2 mt-0.5">
+            <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
               <GitBranch className={`w-6 h-6 ${theme.accentText}`} />
               {isSingleElim
                 ? `Sơ đồ Loại trực tiếp (SE) — Bảng ${activeGroup}`
                 : `Sơ đồ Nhánh Thắng / Nhánh Thua (DE) — Bảng ${activeGroup}`}
             </h1>
-            <p className="text-xs text-veloce-silver mt-1">
+            <p className="text-xs text-veloce-silver">
               {isVal
                 ? "Click vào trận để nhập tỉ số Round từng Map (vd: Ascent 13–9) & tự động đẩy nhánh VCT."
                 : "Click vào trận để nhập tỉ số ván BO1/BO3/BO5 & tự động nối dây đẩy đội lên vòng sau."}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl bg-veloce-abyss p-1 border border-white/10">
+          <div className="relative flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl bg-black/40 p-1 border border-white/10">
               {groups.map((g) => (
                 <button
                   key={g}
+                  type="button"
                   onClick={() => setGroup(g)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition ${
-                    activeGroup === g ? "bg-veloce-blue text-white shadow-glow" : "text-veloce-silver"
+                    activeGroup === g
+                      ? "bg-[var(--accent-primary)] text-white shadow"
+                      : "text-veloce-muted hover:text-white"
                   }`}
                 >
                   Bảng {g}
@@ -191,20 +215,22 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
               ))}
             </div>
 
-            <div className="inline-flex items-center gap-1 bg-veloce-abyss p-1 rounded-xl border border-white/10">
+            <div className="inline-flex items-center gap-1 bg-black/40 p-1 rounded-xl border border-white/10">
               <button
+                type="button"
                 onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.1).toFixed(2))))}
-                className="p-1.5 rounded-lg hover:bg-white/10 text-veloce-silver"
+                className="p-1.5 rounded-lg hover:bg-white/10 text-veloce-silver transition"
                 title="Thu nhỏ"
               >
                 <ZoomOut className="w-4 h-4" />
               </button>
-              <span className="text-xs font-mono px-1.5 text-veloce-cyan">
+              <span className="text-xs font-mono px-1.5 text-[var(--accent-secondary)] tabular-nums">
                 {Math.round(zoom * 100)}%
               </span>
               <button
+                type="button"
                 onClick={() => setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(2))))}
-                className="p-1.5 rounded-lg hover:bg-white/10 text-veloce-silver"
+                className="p-1.5 rounded-lg hover:bg-white/10 text-veloce-silver transition"
                 title="Phóng to"
               >
                 <ZoomIn className="w-4 h-4" />
@@ -212,27 +238,34 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
             </div>
 
             <button
+              type="button"
               onClick={() =>
                 apiPost("/api/led", { ...state.led, activeBracketGroup: activeGroup })
               }
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-veloce-blue/25 hover:bg-veloce-blue text-xs font-semibold text-veloce-cyan hover:text-white border border-veloce-cyan/40 transition"
+              className="tactical-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
               title="Đẩy bảng này lên OBS & Màn hình LED"
             >
               <Tv className="w-4 h-4" /> Chiếu Bảng {activeGroup} lên OBS/LED
             </button>
+
             <button
-              onClick={() => openExternal(`${getApiBase()}/obs/bracket`, "OBS Nhánh đấu Cây (Nền trong suốt)")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-veloce-blue/30 text-xs font-semibold text-white border border-white/15"
+              type="button"
+              onClick={() =>
+                openExternal(`${getApiBase()}/obs/bracket`, "OBS Nhánh đấu Cây (Nền trong suốt)")
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs font-semibold text-white border border-white/12 transition"
             >
               Mở link OBS
             </button>
           </div>
-        </div>
+        </section>
       )}
 
       {/* UPPER BRACKET SVG TREE */}
-      <div className={`${obsMode ? "" : `rounded-2xl p-5 border ${theme.accentBorder} bg-[#081224]/92`} overflow-x-auto`}>
-        <div className={`font-display text-sm font-bold tracking-widest uppercase ${theme.accentText} mb-2`}>
+      <div className={`${obsMode ? "" : "hud-card rounded-3xl p-5"} overflow-x-auto`}>
+        <div
+          className={`font-display text-sm font-bold tracking-[0.16em] uppercase ${theme.accentText} mb-2`}
+        >
           {isSingleElim
             ? `NHÁNH LOẠI TRỰC TIẾP (${theme.shortName}) — BẢNG ${activeGroup}`
             : `NHÁNH THẮNG (UPPER BRACKET · ${theme.shortName}) — BẢNG ${activeGroup}`}
@@ -254,32 +287,45 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
           >
             {/* SVG Connector Lines */}
             <svg width={960} height={465} className="absolute inset-0 pointer-events-none">
-              {/* R1 -> R2 */}
               {[0, 1].map((i) => (
                 <path
                   key={`u12-a-${i}`}
-                  d={connectorPath(colX(0) + CARD_W, u1Y[i] + CARD_H / 2, colX(1), u2Y[0] + CARD_H / 2)}
+                  d={connectorPath(
+                    colX(0) + CARD_W,
+                    u1Y[i] + CARD_H / 2,
+                    colX(1),
+                    u2Y[0] + CARD_H / 2
+                  )}
                   fill="none"
                   stroke={theme.svgStroke}
-                  strokeOpacity="0.7"
+                  strokeOpacity="0.65"
                   strokeWidth="2.5"
                 />
               ))}
               {[2, 3].map((i) => (
                 <path
                   key={`u12-b-${i}`}
-                  d={connectorPath(colX(0) + CARD_W, u1Y[i] + CARD_H / 2, colX(1), u2Y[1] + CARD_H / 2)}
+                  d={connectorPath(
+                    colX(0) + CARD_W,
+                    u1Y[i] + CARD_H / 2,
+                    colX(1),
+                    u2Y[1] + CARD_H / 2
+                  )}
                   fill="none"
                   stroke={theme.svgStroke}
-                  strokeOpacity="0.7"
+                  strokeOpacity="0.65"
                   strokeWidth="2.5"
                 />
               ))}
-              {/* R2 -> UBF */}
               {[0, 1].map((i) => (
                 <path
                   key={`u23-${i}`}
-                  d={connectorPath(colX(1) + CARD_W, u2Y[i] + CARD_H / 2, colX(2), u3Y[0] + CARD_H / 2)}
+                  d={connectorPath(
+                    colX(1) + CARD_W,
+                    u2Y[i] + CARD_H / 2,
+                    colX(2),
+                    u3Y[0] + CARD_H / 2
+                  )}
                   fill="none"
                   stroke={theme.svgStrokeAlt}
                   strokeOpacity="0.85"
@@ -297,8 +343,8 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
 
       {/* LOWER BRACKET SVG TREE (Only in DE when Lower matches exist) */}
       {!obsMode && !isSingleElim && (l1.length > 0 || l2.length > 0 || l3.length > 0) && (
-        <div className="hud-card rounded-2xl p-5 overflow-x-auto">
-          <div className="font-display text-sm font-bold tracking-widest uppercase text-purple-300 mb-2">
+        <div className="hud-card rounded-3xl p-5 overflow-x-auto">
+          <div className="font-display text-sm font-bold tracking-[0.16em] uppercase text-amber-300 mb-2">
             NHÁNH THUA (LOWER BRACKET) — BẢNG {activeGroup}
           </div>
           <div style={{ width: 960 * zoom, height: 270 * zoom }}>
@@ -315,28 +361,38 @@ export function TreeBracketView({ state, user, obsMode = false }: Props) {
                 {[0, 1].map((i) => (
                   <path
                     key={`l12-${i}`}
-                    d={connectorPath(colX(0) + CARD_W, l1Y[i] + CARD_H / 2, colX(1), l2Y[i] + CARD_H / 2)}
+                    d={connectorPath(
+                      colX(0) + CARD_W,
+                      l1Y[i] + CARD_H / 2,
+                      colX(1),
+                      l2Y[i] + CARD_H / 2
+                    )}
                     fill="none"
-                    stroke="#A855F7"
-                    strokeOpacity="0.65"
+                    stroke="#F59E0B"
+                    strokeOpacity="0.55"
                     strokeWidth="2.5"
                   />
                 ))}
                 {[0, 1].map((i) => (
                   <path
                     key={`l23-${i}`}
-                    d={connectorPath(colX(1) + CARD_W, l2Y[i] + CARD_H / 2, colX(2), l3Y[0] + CARD_H / 2)}
+                    d={connectorPath(
+                      colX(1) + CARD_W,
+                      l2Y[i] + CARD_H / 2,
+                      colX(2),
+                      l3Y[0] + CARD_H / 2
+                    )}
                     fill="none"
-                    stroke="#A855F7"
+                    stroke="#F59E0B"
                     strokeOpacity="0.8"
                     strokeWidth="2.5"
                   />
                 ))}
               </svg>
 
-              {l1.map((m, i) => renderNode(m, colX(0), l1Y[i], "purple"))}
-              {l2.map((m, i) => renderNode(m, colX(1), l2Y[i], "purple"))}
-              {l3.map((m) => renderNode(m, colX(2), l3Y[0], "purple"))}
+              {l1.map((m, i) => renderNode(m, colX(0), l1Y[i], "lower"))}
+              {l2.map((m, i) => renderNode(m, colX(1), l2Y[i], "lower"))}
+              {l3.map((m) => renderNode(m, colX(2), l3Y[0], "lower"))}
             </div>
           </div>
         </div>

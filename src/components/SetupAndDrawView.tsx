@@ -18,7 +18,9 @@ import {
 } from "lucide-react";
 import { Account, AppState, ImportValidationReport, TournamentConfig, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
+import { getGameTheme } from "../theme";
 import { useExternalLink } from "./ExternalLinkGuard";
+import { TacticalOptic } from "./fragma/TacticalGlass";
 
 interface Props {
   state: AppState;
@@ -208,55 +210,70 @@ export function SetupAndDrawView({ state, user }: Props) {
   );
   const unassigned = state.teams.filter((t) => !groups.includes(t.group));
 
+  const theme = getGameTheme(state.config.discipline);
+
   return (
     <div className="space-y-5">
       {/* Header & Sub-tabs */}
-      <div className="hud-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
+      <section className="hud-card-active rounded-3xl p-5 sm:p-6 overflow-hidden flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <TacticalOptic accent={theme.opticAccent} />
+        <div className="relative space-y-1">
+          <div className={`text-[11px] font-mono uppercase tracking-[0.2em] font-bold ${theme.accentText}`}>
+            {theme.fullName} · TOURNAMENT WIZARD
+          </div>
           <h1 className="font-display text-2xl font-bold text-white">
             Thiết lập Giải đấu · Google Form · Bốc thăm Bảng đấu
           </h1>
-          <p className="text-xs text-veloce-muted mt-1">
+          <p className="text-xs text-veloce-silver">
             Quy trình chuẩn: (1) Import Google Form/Sheet → (2) Kê khai thông tin giải → (3) Kéo-thả hoặc Bốc thăm tự động chống cùng Khoa.
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl bg-veloce-abyss p-1 border border-white/10">
+        <div className="relative inline-flex flex-wrap rounded-xl bg-black/40 p-1 border border-white/10">
           <button
+            type="button"
             onClick={() => setSubTab("IMPORT")}
             className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
-              subTab === "IMPORT" ? "bg-veloce-blue text-white shadow-glow" : "text-veloce-silver"
+              subTab === "IMPORT"
+                ? "bg-[var(--accent-primary)] text-white shadow"
+                : "text-veloce-silver hover:text-white"
             }`}
           >
             <FileSpreadsheet className="w-4 h-4" /> 1. Google Form / CSV
           </button>
           <button
+            type="button"
             onClick={() => setSubTab("WIZARD")}
             className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
-              subTab === "WIZARD" ? "bg-veloce-blue text-white shadow-glow" : "text-veloce-silver"
+              subTab === "WIZARD"
+                ? "bg-[var(--accent-primary)] text-white shadow"
+                : "text-veloce-silver hover:text-white"
             }`}
           >
             <Sliders className="w-4 h-4" /> 2. Kê khai Giải đấu
           </button>
           <button
+            type="button"
             onClick={() => setSubTab("DRAW")}
             className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
-              subTab === "DRAW" ? "bg-veloce-blue text-white shadow-glow" : "text-veloce-silver"
+              subTab === "DRAW"
+                ? "bg-[var(--accent-primary)] text-white shadow"
+                : "text-veloce-silver hover:text-white"
             }`}
           >
             <Shuffle className="w-4 h-4" /> 3. Sắp xếp & Bốc thăm
           </button>
         </div>
-      </div>
+      </section>
 
       {/* TAB 1: GOOGLE FORM FACTORY + CSV/SHEET IMPORT */}
       {subTab === "IMPORT" && (
         <div className="space-y-5">
           {/* GOOGLE FORM FACTORY (1-CLICK AUTO-CREATE) */}
-          <div className="hud-card rounded-2xl p-5 border border-veloce-cyan/35 space-y-4">
+          <div className="hud-card rounded-3xl p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-[10px] font-mono uppercase tracking-widest text-veloce-cyan flex items-center gap-1.5">
+                <div className="text-[10px] font-mono font-bold uppercase tracking-[0.18em] text-[var(--accent-secondary)] flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5" /> GOOGLE FORM FACTORY · TỰ ĐỘNG TẠO FORM 1-CLICK (0Đ)
                 </div>
                 <h2 className="font-display text-lg font-bold text-white mt-0.5">
@@ -265,8 +282,9 @@ export function SetupAndDrawView({ state, user }: Props) {
               </div>
 
               <button
+                type="button"
                 onClick={() => setShowScript((s) => !s)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-amber-300"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400/12 hover:bg-amber-400/22 border border-amber-400/35 text-xs font-semibold text-amber-200 transition"
               >
                 <Code2 className="w-4 h-4" />
                 {showScript ? "Ẩn hướng dẫn cài 1 lần" : "Cài đặt cầu nối 1 lần (60 giây)"}
@@ -274,24 +292,25 @@ export function SetupAndDrawView({ state, user }: Props) {
             </div>
 
             {showScript && (
-              <div className="p-4 rounded-xl bg-veloce-abyss/90 border border-amber-400/35 space-y-3 text-xs">
+              <div className="p-4 rounded-2xl bg-black/45 border border-amber-400/30 space-y-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-amber-200 font-semibold">
                     Chỉ làm 1 lần duy nhất: Mở <code>script.google.com</code> → New Project → Dán mã này → Deploy → Web App (Who has access: <strong>Anyone</strong>) → Copy Link dán vào ô bên dưới!
                   </div>
                   <button
+                    type="button"
                     onClick={() => {
                       navigator.clipboard?.writeText(APPS_SCRIPT_CODE).catch(() => {});
                       setCopiedScript(true);
                       setTimeout(() => setCopiedScript(false), 2000);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-bold"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold transition"
                   >
                     {copiedScript ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedScript ? "Đã sao chép mã!" : "Copy mã Google Apps Script"}
                   </button>
                 </div>
-                <pre className="p-3 rounded-lg bg-black/50 text-[10px] font-mono text-veloce-silver overflow-x-auto max-h-44">
+                <pre className="p-3 rounded-xl bg-black/60 border border-white/10 text-[10px] font-mono text-veloce-silver overflow-x-auto max-h-44">
                   {APPS_SCRIPT_CODE}
                 </pre>
               </div>
@@ -303,7 +322,7 @@ export function SetupAndDrawView({ state, user }: Props) {
                 value={webhookUrl}
                 onChange={(e) => setWebhookUrl(e.target.value)}
                 placeholder="Dán Link Google Apps Script Web App (https://script.google.com/macros/s/.../exec)"
-                className="flex-1 min-w-[260px] bg-veloce-abyss border border-white/15 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white"
+                className="tactical-input flex-1 min-w-[260px] rounded-xl px-3.5 py-2.5 text-xs font-mono"
               />
               <button
                 disabled={!canEdit}

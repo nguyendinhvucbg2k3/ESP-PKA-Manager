@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { apiGet, apiPost } from "../api";
 import { Team } from "../types";
+import { TacticalLoader, TacticalOptic } from "./fragma/TacticalGlass";
 
 interface LookupResult {
   ok: boolean;
@@ -169,13 +170,18 @@ export function QrCheckinPage() {
   };
 
   return (
-    <div className="min-h-screen max-w-md mx-auto bg-veloce-abyss border-x border-white/10 p-4 space-y-4">
-      {/* Compact Header */}
-      <header className="flex items-center justify-between border-b border-white/10 pb-3">
-        <div className="flex items-center gap-2.5">
-          <img src="/pec-logo.png" alt="PEC" className="w-8 h-8 rounded-lg" />
+    <div className="min-h-screen max-w-md mx-auto p-4 space-y-4">
+      {/* Compact Frosted Header */}
+      <header className="hud-card-active rounded-2xl px-4 py-3 flex items-center justify-between overflow-hidden">
+        <TacticalOptic accent="rgba(16, 185, 129, 0.22)" />
+        <div className="relative flex items-center gap-2.5">
+          <img
+            src="/pec-logo.png"
+            alt="PEC"
+            className="w-9 h-9 rounded-xl border border-white/15 shadow-glow"
+          />
           <div>
-            <div className="text-[10px] font-mono text-veloce-cyan uppercase">
+            <div className="text-[10px] font-mono font-bold tracking-[0.16em] text-veloce-cyan uppercase">
               PEC QR CHECK-IN · WI-FI & 4G
             </div>
             <div className="font-display font-bold text-base text-white">
@@ -183,13 +189,17 @@ export function QrCheckinPage() {
             </div>
           </div>
         </div>
-        <a href="/" className="p-2 rounded-lg bg-white/5 text-veloce-silver">
+        <a
+          href="/"
+          aria-label="Quay về trang chính"
+          className="relative p-2 rounded-xl bg-white/[0.06] hover:bg-white/15 border border-white/10 text-veloce-silver transition"
+        >
           <ArrowLeft className="w-4 h-4" />
         </a>
       </header>
 
       {/* Leader Name (1-time) */}
-      <div className="flex items-center gap-2 text-xs">
+      <div className="hud-card rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs">
         <span className="font-mono text-veloce-muted shrink-0">Người trực:</span>
         <input
           value={leaderName}
@@ -197,16 +207,16 @@ export function QrCheckinPage() {
             setLeaderName(e.target.value);
             localStorage.setItem("veo_leader_name", e.target.value);
           }}
-          className="flex-1 bg-veloce-card border border-white/15 rounded-lg px-2.5 py-1.5 text-white"
+          className="tactical-input flex-1 rounded-xl px-3 py-1.5 text-xs"
         />
       </div>
 
       {banner && (
         <div
-          className={`p-3 rounded-xl text-xs font-semibold border ${
+          className={`p-3.5 rounded-2xl text-xs font-semibold border backdrop-blur-md ${
             banner.ok
-              ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
-              : "bg-rose-500/20 border-rose-400/50 text-rose-200"
+              ? "bg-emerald-500/18 border-emerald-400/45 text-emerald-200"
+              : "bg-rose-500/18 border-rose-400/45 text-rose-200"
           }`}
         >
           {banner.text}
@@ -215,9 +225,10 @@ export function QrCheckinPage() {
 
       {/* ULTRA-SIMPLE 1-FORM CONFIRMATION MODAL */}
       {lookup?.team ? (
-        <div className="hud-card-active rounded-2xl p-5 space-y-4">
+        <div className="hud-card-active rounded-3xl p-5 space-y-4 overflow-hidden">
+          <TacticalOptic accent="rgba(16, 185, 129, 0.2)" />
           {/* 1. Team + Seat + Deposit */}
-          <div className="flex items-start justify-between gap-2">
+          <div className="relative flex items-start justify-between gap-2">
             <div>
               <div className="text-xs font-mono text-veloce-cyan font-bold">
                 {lookup.seatLabel} · BẢNG {lookup.team.group}
@@ -230,10 +241,10 @@ export function QrCheckinPage() {
               </div>
             </div>
             <span
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold shrink-0 ${
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-bold shrink-0 border ${
                 lookup.team.depositStatus === "UNPAID"
-                  ? "bg-rose-500/25 text-rose-300"
-                  : "bg-emerald-500/20 text-emerald-300"
+                  ? "bg-rose-500/20 border-rose-400/40 text-rose-200"
+                  : "bg-emerald-500/18 border-emerald-400/40 text-emerald-200"
               }`}
             >
               {lookup.team.depositStatus === "UNPAID" ? "CHƯA CỌC" : "ĐÃ CỌC ✓"}
@@ -241,17 +252,17 @@ export function QrCheckinPage() {
           </div>
 
           {lookup.team.checkedIn && (
-            <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-xs text-amber-200 font-semibold">
+            <div className="relative p-3 rounded-xl bg-amber-500/18 border border-amber-400/45 text-xs text-amber-200 font-semibold">
               ⚠ Đội này đã Check-in lúc {lookup.team.checkedInAt} bởi {lookup.team.checkedInBy}.
             </div>
           )}
 
           {/* 2. Fast 5+2 Checklist (Pre-ticked MAIN) */}
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-mono uppercase text-veloce-muted">
+          <div className="relative space-y-1.5">
+            <div className="text-[11px] font-mono uppercase text-veloce-muted tabular-nums">
               Xác nhận thành viên có mặt ({presentIds.length}/{lookup.team.roster.length})
             </div>
-            <div className="space-y-1 max-h-56 overflow-y-auto pr-1">
+            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
               {lookup.team.roster.map((p) => {
                 const ticked = presentIds.includes(p.id);
                 return (
@@ -259,14 +270,14 @@ export function QrCheckinPage() {
                     key={p.id}
                     type="button"
                     onClick={() => togglePlayer(p.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-left transition ${
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-left transition active:scale-[0.99] ${
                       ticked
-                        ? "bg-emerald-500/15 border-emerald-500/40 text-white"
-                        : "bg-veloce-abyss/70 border-white/10 text-veloce-muted"
+                        ? "bg-emerald-500/15 border-emerald-400/45 text-white"
+                        : "bg-black/40 border-white/10 text-veloce-muted"
                     }`}
                   >
                     <div className="min-w-0">
-                      <span className="text-[10px] font-mono mr-1.5 px-1.5 py-0.5 rounded bg-white/10">
+                      <span className="text-[10px] font-mono mr-1.5 px-1.5 py-0.5 rounded-md bg-white/10">
                         {p.role === "MAIN" ? "CHÍNH" : "DỰ BỊ"}
                       </span>
                       <span className="text-xs font-bold">{p.ign}</span>
@@ -285,12 +296,12 @@ export function QrCheckinPage() {
 
           {/* 3. Venue IP Status Badge */}
           <div
-            className={`px-3 py-2 rounded-xl text-xs font-mono flex items-center justify-between border ${
+            className={`relative px-3.5 py-2.5 rounded-xl text-xs font-mono flex items-center justify-between border ${
               lookup.ipStatus === "VENUE_VERIFIED"
-                ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-200"
                 : lookup.ipStatus === "LEADER_4G"
                 ? "bg-amber-500/15 border-amber-400/40 text-amber-200"
-                : "bg-rose-500/20 border-rose-500/50 text-rose-200"
+                : "bg-rose-500/20 border-rose-400/45 text-rose-200"
             }`}
           >
             <span className="flex items-center gap-1.5">
@@ -307,36 +318,45 @@ export function QrCheckinPage() {
                 ? "Mạng 4G Leader"
                 : "Cảnh báo IP lạ"}
             </span>
-            <span>{lookup.clientIp}</span>
+            <span className="tabular-nums">{lookup.clientIp}</span>
           </div>
 
           {/* 4. ONE BIG CONFIRM BUTTON */}
-          <div className="flex gap-2 pt-1">
+          <div className="relative flex gap-2 pt-1">
             <button
+              type="button"
               onClick={() => setLookup(null)}
-              className="px-4 py-3.5 rounded-xl bg-white/10 text-xs font-bold text-veloce-silver"
+              className="px-4 py-3.5 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/10 text-xs font-bold text-veloce-silver transition"
             >
               Quét lại
             </button>
             <button
+              type="button"
               disabled={confirming || lookup.strictBlocked}
               onClick={confirmCheckIn}
-              className="flex-1 py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display text-base font-bold flex items-center justify-center gap-2 shadow-glow disabled:opacity-40"
+              className="flex-1 py-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-display text-base font-bold flex items-center justify-center gap-2 shadow-lg transition active:scale-[0.98] disabled:opacity-40"
             >
-              <CheckCircle2 className="w-5 h-5" />
-              {confirming ? "Đang lưu..." : "XÁC NHẬN CHECK-IN"}
+              {confirming ? (
+                <TacticalLoader size={18} label="Đang lưu..." compact />
+              ) : (
+                <>
+                  <CheckCircle2 className="w-5 h-5" />
+                  <span>XÁC NHẬN CHECK-IN</span>
+                </>
+              )}
             </button>
           </div>
         </div>
       ) : (
         /* Camera Scanner + Fast Manual Code Box */
-        <div className="hud-card rounded-2xl p-4 space-y-4">
-          <div className="rounded-xl overflow-hidden bg-veloce-abyss border border-white/15 p-3 text-center">
+        <div className="hud-card rounded-3xl p-4 sm:p-5 space-y-4">
+          <div className="rounded-2xl overflow-hidden bg-black/45 border border-white/10 p-3 text-center">
             <div id="veo-mobile-qr" className="w-full" />
             {!cameraOn && (
               <button
+                type="button"
                 onClick={startCamera}
-                className="w-full py-4 rounded-xl bg-veloce-blue hover:bg-veloce-cyan text-white font-display font-bold text-base flex items-center justify-center gap-2 shadow-glow transition"
+                className="tactical-btn-primary w-full py-4 rounded-xl font-display font-bold text-base flex items-center justify-center gap-2"
               >
                 <Camera className="w-5 h-5" />
                 Mở Camera Quét Mã QR
@@ -355,11 +375,12 @@ export function QrCheckinPage() {
                 onChange={(e) => setManualCode(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && performLookup(manualCode)}
                 placeholder="A1 hoặc PEC-LQ-..."
-                className="flex-1 bg-veloce-abyss border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                className="tactical-input flex-1 rounded-xl px-3.5 py-2.5 text-sm"
               />
               <button
+                type="button"
                 onClick={() => performLookup(manualCode)}
-                className="px-4 py-2.5 rounded-xl bg-veloce-blue text-white font-bold text-sm"
+                className="tactical-btn-primary px-5 py-2.5 rounded-xl font-bold text-sm"
               >
                 Tìm
               </button>
@@ -367,7 +388,7 @@ export function QrCheckinPage() {
           </div>
 
           {lookup && !lookup.ok && (
-            <div className="p-3 rounded-xl bg-rose-500/20 border border-rose-500/40 text-xs text-rose-200">
+            <div className="p-3 rounded-xl bg-rose-500/18 border border-rose-400/40 text-xs text-rose-200">
               {lookup.message}
             </div>
           )}
