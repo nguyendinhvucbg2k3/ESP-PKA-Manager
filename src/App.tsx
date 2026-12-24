@@ -127,6 +127,39 @@ const DISCIPLINE_OPTIONS = [
 
 const TOKEN_KEY = "veloce_auth_token_v3";
 
+class TacticalErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || "Lỗi tải phân hệ giao diện." };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="hud-card rounded-3xl p-6 text-center space-y-3 border-rose-400/40">
+          <div className="text-sm font-bold text-rose-300">
+            Không thể tải phân hệ giao diện (lỗi mạng hoặc phiên bản mới)
+          </div>
+          <div className="text-xs font-mono text-veloce-muted">{this.state.message}</div>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, message: "" })}
+            className="tactical-btn-primary px-4 py-2 rounded-xl text-xs font-bold"
+          >
+            Thử tải lại phân hệ
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
   const { openExternal } = useExternalLink();
   const path = window.location.pathname;
@@ -1104,73 +1137,75 @@ export function App() {
               </div>
             )}
 
-            <Suspense
-              fallback={
-                <div className="min-h-[260px] flex items-center justify-center p-6">
-                  <TacticalLoader size={36} label="Đang tải phân hệ..." />
-                </div>
-              }
-            >
-              {activeTab === "tournament-setup" && (
-                <TournamentSetupView
-                  state={state}
-                  user={currentUser}
-                  onSavedJump={() =>
-                    selectTab(discipline === "TFT" ? "tft-lobby" : "bracket")
-                  }
-                />
-              )}
+            <TacticalErrorBoundary key={activeTab}>
+              <Suspense
+                fallback={
+                  <div className="min-h-[260px] flex items-center justify-center p-6">
+                    <TacticalLoader size={36} label="Đang tải phân hệ..." />
+                  </div>
+                }
+              >
+                {activeTab === "tournament-setup" && (
+                  <TournamentSetupView
+                    state={state}
+                    user={currentUser}
+                    onSavedJump={() =>
+                      selectTab(discipline === "TFT" ? "tft-lobby" : "bracket")
+                    }
+                  />
+                )}
 
-              {activeTab === "team-manager" && (
-                <TeamManagerView state={state} user={currentUser} />
-              )}
+                {activeTab === "team-manager" && (
+                  <TeamManagerView state={state} user={currentUser} />
+                )}
 
-              {activeTab === "setup-draw" && (
-                <SetupAndDrawView state={state} user={currentUser} />
-              )}
-              {activeTab === "bracket" && (
-                <FormatCompetitionView state={state} user={currentUser} />
-              )}
-              {activeTab === "valorant-veto" && (
-                <ValorantVetoView state={state} user={currentUser} />
-              )}
-              {activeTab === "tft-lobby" && (
-                <TftLobbyView state={state} user={currentUser} />
-              )}
-              {activeTab === "seating" && (
-                <SeatingMapView state={state} user={currentUser} />
-              )}
-              {activeTab === "teams-qr" && (
-                <TeamsAndQrAuditView state={state} user={currentUser} />
-              )}
-              {activeTab === "disputes" && (
-                <DepositsDisputesTasksView
-                  state={state}
-                  user={currentUser}
-                  section="DISPUTES"
-                />
-              )}
-              {activeTab === "deposits" && (
-                <DepositsDisputesTasksView
-                  state={state}
-                  user={currentUser}
-                  section="DEPOSITS"
-                />
-              )}
-              {activeTab === "tasks" && (
-                <DepositsDisputesTasksView
-                  state={state}
-                  user={currentUser}
-                  section="TASKS"
-                />
-              )}
-              {activeTab === "network-obs" && (
-                <NetworkAndBroadcastView state={state} user={currentUser} />
-              )}
-              {activeTab === "admin-rbac" && (
-                <AdminRbacView state={state} user={currentUser} />
-              )}
-            </Suspense>
+                {activeTab === "setup-draw" && (
+                  <SetupAndDrawView state={state} user={currentUser} />
+                )}
+                {activeTab === "bracket" && (
+                  <FormatCompetitionView state={state} user={currentUser} />
+                )}
+                {activeTab === "valorant-veto" && (
+                  <ValorantVetoView state={state} user={currentUser} />
+                )}
+                {activeTab === "tft-lobby" && (
+                  <TftLobbyView state={state} user={currentUser} />
+                )}
+                {activeTab === "seating" && (
+                  <SeatingMapView state={state} user={currentUser} />
+                )}
+                {activeTab === "teams-qr" && (
+                  <TeamsAndQrAuditView state={state} user={currentUser} />
+                )}
+                {activeTab === "disputes" && (
+                  <DepositsDisputesTasksView
+                    state={state}
+                    user={currentUser}
+                    section="DISPUTES"
+                  />
+                )}
+                {activeTab === "deposits" && (
+                  <DepositsDisputesTasksView
+                    state={state}
+                    user={currentUser}
+                    section="DEPOSITS"
+                  />
+                )}
+                {activeTab === "tasks" && (
+                  <DepositsDisputesTasksView
+                    state={state}
+                    user={currentUser}
+                    section="TASKS"
+                  />
+                )}
+                {activeTab === "network-obs" && (
+                  <NetworkAndBroadcastView state={state} user={currentUser} />
+                )}
+                {activeTab === "admin-rbac" && (
+                  <AdminRbacView state={state} user={currentUser} />
+                )}
+              </Suspense>
+            </TacticalErrorBoundary>
           </div>
         </main>
       </div>

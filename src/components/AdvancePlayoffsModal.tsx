@@ -127,6 +127,7 @@ export function AdvancePlayoffsModal({ state, onClose, onAdvanced }: Props) {
   );
   const [swapSlot, setSwapSlot] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
 
   const stage1Matches = useMemo(
     () => state.matches.filter((m) => m.group !== "PLAYOFFS"),
@@ -180,15 +181,25 @@ export function AdvancePlayoffsModal({ state, onClose, onAdvanced }: Props) {
   const handleConfirm = async () => {
     if (seededIds.length < 2) return;
     setSaving(true);
+    setErrMsg(null);
     try {
-      await apiPost("/api/bracket/advance-playoffs", {
-        teamIds: seededIds,
-        playoffFormat,
-        defaultBo,
-        finalBo,
-      });
+      const res = await apiPost<{ ok?: boolean; message?: string }>(
+        "/api/bracket/advance-playoffs",
+        {
+          teamIds: seededIds,
+          playoffFormat,
+          defaultBo,
+          finalBo,
+        }
+      );
+      if (res && res.ok === false) {
+        setErrMsg(res.message || "Không thể khởi tạo nhánh Playoffs (kiểm tra quyền truy cập).");
+        return;
+      }
       onAdvanced();
       onClose();
+    } catch (e) {
+      setErrMsg(`Lỗi kết nối máy chủ: ${(e as Error).message}`);
     } finally {
       setSaving(false);
     }
@@ -213,7 +224,11 @@ export function AdvancePlayoffsModal({ state, onClose, onAdvanced }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+    >
       <div className="hud-card-active rounded-3xl max-w-2xl w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto">
         <TacticalOptic accent={theme.opticAccent} />
 
@@ -238,6 +253,12 @@ export function AdvancePlayoffsModal({ state, onClose, onAdvanced }: Props) {
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {errMsg && (
+          <div className="relative p-3 rounded-2xl bg-rose-500/15 border border-rose-400/45 text-xs text-rose-200 font-semibold">
+            ⚠ {errMsg}
+          </div>
+        )}
 
         {/* Early Transition Warning (Flexible as requested) */}
         {unfinishedCount > 0 && (
@@ -290,11 +311,11 @@ export function AdvancePlayoffsModal({ state, onClose, onAdvanced }: Props) {
               }
               className="tactical-input w-full px-3 py-2 rounded-xl text-xs font-semibold"
             >
-              <option value="DE">Nhánh Thắng – Thua (Double Elimination)</option>
+              <option value="DE">Nhánh Thắng – Thua (DE)</option>
               {qualCount === 4 && (
-                <option value="PAGE_DE">ĐTDV Page Playoff (#1v#2 UB · #3v#4 LB)</option>
+                <option value="PAGE_DE">ĐTDV Page Playoff (Top 4)</option>
               )}
-              <option value="SE">Loại Trực Tiếp (Single Elimination)</option>
+              <option value="SE">Loại Trực Tiếp (SE)</option>
             </select>
           </div>
 

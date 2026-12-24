@@ -633,15 +633,24 @@ export function TftLobbyView({ state, user, obsMode = false }: Props) {
                 onClick={async () => {
                   setAdvancingFinals(true);
                   try {
-                    await apiPost("/api/tft/advance-finals", {
-                      playerIds: selectedFinalistIds,
-                      resetPoints: resetPointsForFinals,
-                      checkmateThreshold: finalsThreshold,
-                    });
+                    const res = await apiPost<{ ok?: boolean; message?: string }>(
+                      "/api/tft/advance-finals",
+                      {
+                        playerIds: selectedFinalistIds,
+                        resetPoints: resetPointsForFinals,
+                        checkmateThreshold: finalsThreshold,
+                      }
+                    );
+                    if (res && res.ok === false) {
+                      setMsg(`⚠ ${res.message || "Không thể lập Lobby Chung kết TFT."}`);
+                      return;
+                    }
                     setMsg(
                       `✓ Đã chốt Top ${selectedFinalistIds.length} vào Lobby Chung kết Checkmate ${finalsThreshold}đ!`
                     );
                     setFinalsModalOpen(false);
+                  } catch (e) {
+                    setMsg(`⚠ Lỗi kết nối máy chủ: ${(e as Error).message}`);
                   } finally {
                     setAdvancingFinals(false);
                   }
