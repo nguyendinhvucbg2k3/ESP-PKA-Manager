@@ -19,10 +19,22 @@ import {
   BellRing,
   Cloud,
   CheckCircle2,
-  Loader2,
   HardDrive,
+  Menu,
+  X,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Users,
+  Swords,
 } from "lucide-react";
 import { Account, AppState, TIER_STYLE, canDo } from "./types";
+import { getGameTheme } from "./theme";
+import {
+  LiveStatusPill,
+  SlidingDisciplineSwitch,
+  TacticalLoader,
+  TacticalOptic,
+} from "./components/fragma/TacticalGlass";
 import {
   CLOUD_ORIGIN,
   ConnectionMode,
@@ -65,6 +77,27 @@ type TabId =
   | "network-obs"
   | "admin-rbac";
 
+const TAB_TITLES: Record<TabId, string> = {
+  overview: "Tổng quan Giải đấu",
+  "setup-draw": "Google Form · Kê khai · Bốc thăm",
+  bracket: "Nhánh đấu & Bảng đấu",
+  "valorant-veto": "VALORANT Map Veto Studio",
+  "tft-lobby": "TFT Lobby 8 người & Checkmate",
+  seating: "Sơ đồ Chỗ ngồi Hội trường",
+  "teams-qr": "Đội tuyển · QR Check-in · IP",
+  disputes: "Khiếu nại & Sự cố",
+  deposits: "Xử phạt & Quyết toán Cọc",
+  tasks: "Đầu công việc 5 Giai đoạn",
+  "network-obs": "IP Hội trường · 4G · OBS/LED",
+  "admin-rbac": "Phân quyền 3 Cấp & Khôi phục",
+};
+
+const DISCIPLINE_OPTIONS = [
+  { id: "LIEN_QUAN", label: "Liên Quân", accentClass: "bg-veloce-blue" },
+  { id: "VALORANT", label: "VALORANT", accentClass: "bg-[#FF4655]" },
+  { id: "TFT", label: "TFT", accentClass: "bg-amber-500" },
+] as const;
+
 const TOKEN_KEY = "veloce_auth_token_v3";
 
 export function App() {
@@ -74,6 +107,14 @@ export function App() {
   const [wsConnected, setWsConnected] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
+
+  // Sync active discipline to root element so CSS design tokens & ambient light adapt smoothly
+  useEffect(() => {
+    const d = state?.config?.discipline || "LIEN_QUAN";
+    document.documentElement.dataset.discipline = d;
+  }, [state?.config?.discipline]);
 
   // Connection Mode (CLOUD default on Desktop & Web, LOCAL LAN optional offline failover)
   const [connMode, setConnMode] = useState<ConnectionMode>(() => getConnectionMode());
@@ -251,35 +292,51 @@ export function App() {
     const mins = String(Math.floor(wakeElapsed / 60)).padStart(2, "0");
     const secs = String(wakeElapsed % 60).padStart(2, "0");
     return (
-      <div className="min-h-screen flex items-center justify-center bg-veloce-abyss text-veloce-frost p-6">
-        <div className="hud-card-active rounded-3xl max-w-lg w-full p-7 space-y-6 border border-veloce-cyan/40">
-          <div className="flex items-center gap-4">
-            <img src="/pec-logo.png" alt="PEC" className="w-14 h-14 rounded-2xl shadow-glow" />
-            <div>
-              <div className="text-[11px] font-mono uppercase tracking-widest text-veloce-cyan">
+      <div className="min-h-screen relative flex items-center justify-center p-4 sm:p-6 overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 overflow-hidden"
+        >
+          <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[620px] h-[300px] rounded-full bg-veloce-blue/20 blur-[110px]" />
+        </div>
+
+        <div className="hud-card-active rounded-3xl max-w-lg w-full p-7 space-y-6 overflow-hidden">
+          <TacticalOptic accent="rgba(30, 150, 252, 0.25)" />
+
+          <div className="relative flex items-center gap-4">
+            <div className="relative shrink-0">
+              <img
+                src="/pec-logo.png"
+                alt="PEC"
+                className="w-14 h-14 rounded-2xl border border-white/15 shadow-glow"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-veloce-cyan">
                 PHENIKAA ESPORTS CLUB · {connMode === "CLOUD" ? "CLOUD 24/7" : "LAN OFFLINE"}
               </div>
-              <h1 className="font-display text-2xl font-bold text-white">
+              <h1 className="font-display text-2xl font-bold text-white mt-0.5">
                 {connMode === "CLOUD"
                   ? "Đang khởi tạo máy chủ Cloud PEC..."
                   : "Đang kết nối máy chủ LAN cục bộ..."}
               </h1>
             </div>
+            <TacticalLoader size={36} />
           </div>
 
           {/* Animated Progress Bar */}
-          <div className="space-y-2">
+          <div className="relative space-y-2">
             <div className="flex items-center justify-between text-xs font-mono">
-              <span className="text-amber-300 font-bold">
+              <span className="text-amber-300 font-bold tabular-nums">
                 Tiến độ khởi tạo: {Math.round(wakeProgress)}%
               </span>
-              <span className="text-veloce-silver">
-                Thời gian: {mins}:{secs} · Lần thử #{wakeAttempts}
+              <span className="text-veloce-silver tabular-nums">
+                {mins}:{secs} · Lần thử #{wakeAttempts}
               </span>
             </div>
-            <div className="w-full h-3 rounded-full bg-veloce-abyss border border-white/15 overflow-hidden">
+            <div className="w-full h-2.5 rounded-full bg-black/50 border border-white/10 overflow-hidden p-0.5">
               <div
-                className="h-full bg-gradient-to-r from-veloce-blue via-veloce-cyan to-emerald-400 transition-all duration-500"
+                className="h-full rounded-full bg-gradient-to-r from-veloce-blue via-veloce-cyan to-emerald-400 transition-all duration-500"
                 style={{ width: `${Math.round(wakeProgress)}%` }}
               />
             </div>
@@ -288,7 +345,7 @@ export function App() {
 
           {/* 3-Step Live Wake-up Checklist */}
           {connMode === "CLOUD" && (
-            <div className="space-y-2.5 bg-veloce-abyss/80 border border-white/10 rounded-2xl p-4 text-xs">
+            <div className="relative space-y-2.5 bg-black/35 border border-white/10 rounded-2xl p-4 text-xs">
               {[
                 {
                   step: 1,
@@ -310,7 +367,7 @@ export function App() {
                     {done ? (
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                     ) : active ? (
-                      <Loader2 className="w-4 h-4 text-veloce-cyan animate-spin shrink-0" />
+                      <TacticalLoader size={16} />
                     ) : (
                       <span className="w-4 h-4 rounded-full border border-white/20 shrink-0" />
                     )}
@@ -333,7 +390,7 @@ export function App() {
 
           {/* Instant Offline LAN Failover Switch (Desktop only) */}
           {isDesktopRuntime() && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+            <div className="relative flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
               <span className="text-[11px] text-veloce-muted">
                 {connMode === "CLOUD"
                   ? "Mất mạng tại hội trường? Chuyển LAN nội bộ ngay:"
@@ -341,7 +398,7 @@ export function App() {
               </span>
               <button
                 onClick={() => switchConnMode(connMode === "CLOUD" ? "LOCAL" : "CLOUD")}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-amber-300 transition"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-semibold text-amber-300 transition"
               >
                 {connMode === "CLOUD" ? (
                   <>
@@ -371,8 +428,8 @@ export function App() {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-veloce-abyss font-mono text-xs text-veloce-cyan">
-        Đang khôi phục phiên đăng nhập...
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <TacticalLoader size={42} label="Đang khôi phục phiên đăng nhập..." />
       </div>
     );
   }
@@ -407,272 +464,569 @@ export function App() {
   const openDisputes = state.disputes.filter((d) => d.status !== "RESOLVED").length;
   const doneMatches = state.matches.filter((m) => m.status === "COMPLETED").length;
   const openRecoveries = state.recoveryRequests.filter((r) => r.status === "OPEN").length;
+  const assignedSeats = state.seats.filter((s) => s.teamId).length;
   const discipline = state.config.discipline;
+  const theme = getGameTheme(discipline);
 
-  const navBtn = (id: TabId, label: string, icon: React.ReactNode, badge?: string) => (
-    <button
-      onClick={() => setActiveTab(id)}
-      className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-medium transition ${
-        activeTab === id
-          ? "bg-veloce-blue/25 text-amber-300 border border-veloce-cyan/50 shadow-glow font-bold"
-          : "text-veloce-silver hover:bg-veloce-panel/70 hover:text-white border border-transparent"
-      }`}
-    >
-      <span className="flex items-center gap-2.5 truncate">
-        {icon}
-        <span className="truncate">{label}</span>
-      </span>
-      {badge && (
-        <span className="px-1.5 py-0.5 rounded bg-veloce-abyss text-[10px] font-mono text-veloce-cyan">
-          {badge}
+  const selectTab = (id: TabId) => {
+    setActiveTab(id);
+    setMobileNavOpen(false);
+  };
+
+  const navBtn = (
+    id: TabId,
+    label: string,
+    icon: React.ReactNode,
+    badge?: string,
+    alertBadge?: boolean
+  ) => {
+    const isActive = activeTab === id;
+    return (
+      <button
+        type="button"
+        title={sidebarCollapsed ? label : undefined}
+        onClick={() => selectTab(id)}
+        className={`group relative w-full flex items-center ${
+          sidebarCollapsed ? "justify-center px-2" : "justify-between px-3"
+        } gap-2 py-2.5 rounded-xl text-xs font-medium transition-all duration-200 ${
+          isActive
+            ? "bg-[var(--accent-soft)] text-white border border-[var(--accent-border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] font-semibold"
+            : "text-veloce-silver hover:bg-white/[0.06] hover:text-white border border-transparent"
+        }`}
+      >
+        {isActive && (
+          <span
+            aria-hidden="true"
+            className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--accent-primary)] shadow-[0_0_10px_var(--accent-primary)]"
+          />
+        )}
+        <span className="flex items-center gap-2.5 min-w-0">
+          <span className="shrink-0 transition-transform duration-200 group-hover:scale-105">
+            {icon}
+          </span>
+          {!sidebarCollapsed && <span className="truncate">{label}</span>}
         </span>
-      )}
-    </button>
-  );
+        {!sidebarCollapsed && badge && (
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums shrink-0 ${
+              alertBadge
+                ? "bg-rose-500/25 border border-rose-400/40 text-rose-200 font-bold"
+                : isActive
+                ? "bg-black/40 text-white border border-white/10"
+                : "bg-black/30 text-veloce-muted border border-white/5"
+            }`}
+          >
+            {badge}
+          </span>
+        )}
+      </button>
+    );
+  };
 
-  return (
-    <div className="min-h-screen flex bg-veloce-abyss text-veloce-frost">
-      {/* Desktop Command Sidebar */}
-      <aside className="w-72 shrink-0 h-screen sticky top-0 flex flex-col bg-[#08152B]/95 border-r border-white/10">
-        <div className="p-4 border-b border-white/10 space-y-2.5">
-          <div className="flex items-center gap-3">
-            <img src="/pec-logo.png" alt="PEC" className="w-9 h-9 rounded-lg shadow-glow" />
-            <div className="min-w-0">
-              <div className="text-[10px] font-mono font-bold tracking-widest text-veloce-cyan uppercase">
-                RUST DESKTOP · {discipline}
+  const sidebarContent = (
+    <>
+      {/* Brand & Discipline Switcher */}
+      <div className="p-4 border-b border-white/10 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/pec-logo.png"
+              alt="PEC"
+              className="w-9 h-9 rounded-xl border border-white/15 shadow-glow shrink-0"
+            />
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <div className="text-[10px] font-mono font-bold tracking-[0.16em] text-[var(--accent-secondary)] uppercase truncate">
+                  PEC OPS · {theme.shortName}
+                </div>
+                <div className="font-display font-bold text-sm text-white truncate">
+                  {state.config.name}
+                </div>
               </div>
-              <div className="font-display font-bold text-base text-amber-400 truncate">
-                {state.config.name}
-              </div>
-            </div>
+            )}
           </div>
 
-          {/* 1-Click Discipline Switcher (Liên Quân / VALORANT / TFT) */}
-          {canDo(currentUser, "SETUP_DRAW") && (
-            <div className="grid grid-cols-3 gap-1 bg-veloce-abyss p-1 rounded-xl border border-white/10">
-              {(
-                [
-                  { id: "LIEN_QUAN", label: "Liên Quân" },
-                  { id: "VALORANT", label: "VALORANT" },
-                  { id: "TFT", label: "TFT" },
-                ] as const
-              ).map((g) => (
-                <button
-                  key={g.id}
-                  onClick={() => {
-                    apiPost("/api/tournament/switch-discipline", { discipline: g.id });
-                    if (g.id === "VALORANT") setActiveTab("valorant-veto");
-                    else if (g.id === "TFT") setActiveTab("tft-lobby");
-                    else if (activeTab === "tft-lobby" || activeTab === "valorant-veto") {
-                      setActiveTab("bracket");
-                    }
-                  }}
-                  className={`py-1 rounded-lg text-[10px] font-mono font-bold transition ${
-                    discipline === g.id
-                      ? g.id === "VALORANT"
-                        ? "bg-rose-500 text-white"
-                        : g.id === "TFT"
-                        ? "bg-purple-600 text-white"
-                        : "bg-veloce-blue text-white"
-                      : "text-veloce-silver hover:text-white"
-                  }`}
-                >
-                  {g.label}
-                </button>
-              ))}
-            </div>
-          )}
+          <button
+            type="button"
+            aria-label={sidebarCollapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            className="hidden lg:inline-flex p-1.5 rounded-lg bg-white/5 hover:bg-white/12 border border-white/10 text-veloce-muted hover:text-white transition shrink-0"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
 
-          <div className="flex items-center justify-between text-[11px] font-mono">
-            <span className="text-veloce-muted">
+          <button
+            type="button"
+            aria-label="Đóng menu"
+            onClick={() => setMobileNavOpen(false)}
+            className="lg:hidden p-1.5 rounded-lg bg-white/5 hover:bg-white/12 border border-white/10 text-veloce-silver"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* 1-Click Liquid Sliding Discipline Switcher */}
+        {!sidebarCollapsed && canDo(currentUser, "SETUP_DRAW") && (
+          <SlidingDisciplineSwitch
+            options={DISCIPLINE_OPTIONS}
+            value={discipline}
+            onChange={(next) => {
+              apiPost("/api/tournament/switch-discipline", { discipline: next });
+              if (next === "VALORANT") selectTab("valorant-veto");
+              else if (next === "TFT") selectTab("tft-lobby");
+              else if (activeTab === "tft-lobby" || activeTab === "valorant-veto") {
+                selectTab("bracket");
+              }
+            }}
+          />
+        )}
+
+        {!sidebarCollapsed && (
+          <div className="flex items-center justify-between text-[11px] font-mono pt-0.5">
+            <span className="text-veloce-muted truncate">
               {discipline === "TFT"
                 ? `${state.tft.players.length} Tuyển thủ · Ván ${state.tft.currentRound}`
                 : `${state.teams.length} Đội · ${state.config.groupCount} Bảng · ${state.config.format}`}
             </span>
             <span
-              className={`inline-flex items-center gap-1 ${
+              className={`inline-flex items-center gap-1.5 font-semibold shrink-0 ${
                 wsConnected ? "text-emerald-300" : "text-rose-400"
               }`}
             >
-              <Radio className="w-3 h-3" /> {wsConnected ? "LIVE" : "OFF"}
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  wsConnected ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-rose-400"
+                }`}
+              />
+              {wsConnected ? "LIVE" : "OFF"}
             </span>
           </div>
-        </div>
+        )}
+      </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-1">
-          {navBtn("overview", "Tổng quan Giải đấu", <LayoutDashboard className="w-4 h-4 text-veloce-cyan" />)}
-          {navBtn("setup-draw", "Google Form · Kê khai · Bốc thăm", <FileSpreadsheet className="w-4 h-4 text-amber-400" />)}
+      {/* Navigation Groups */}
+      <nav aria-label="Điều hướng chính" className="flex-1 overflow-y-auto p-3 space-y-1">
+        {navBtn(
+          "overview",
+          "Tổng quan Giải đấu",
+          <LayoutDashboard className="w-4 h-4 text-[var(--accent-secondary)]" />
+        )}
+        {navBtn(
+          "setup-draw",
+          "Google Form · Kê khai · Bốc thăm",
+          <FileSpreadsheet className="w-4 h-4 text-amber-400" />
+        )}
 
-          {discipline === "TFT" ? (
-            navBtn("tft-lobby", "TFT Lobby 8 người & Checkmate", <Crown className="w-4 h-4 text-amber-400" />, `Ván ${state.tft.currentRound}`)
-          ) : (
-            navBtn(
-              "bracket",
-              state.config.format === "RR" || state.config.format === "ROUND_ROBIN"
-                ? "Vòng bảng Tính điểm (RR)"
-                : state.config.format === "SWISS"
-                ? "Bảng đấu Thụy Sĩ (Swiss)"
-                : state.config.format === "SE"
-                ? "Loại trực tiếp (SE)"
-                : "Nhánh đấu Sơ đồ Cây (DE)",
-              <GitBranch className="w-4 h-4 text-veloce-cyan" />,
-              `${doneMatches}/${state.matches.length}`
-            )
+        {discipline === "TFT" ? (
+          navBtn(
+            "tft-lobby",
+            "TFT Lobby 8 người & Checkmate",
+            <Crown className="w-4 h-4 text-amber-400" />,
+            `Ván ${state.tft.currentRound}`
+          )
+        ) : (
+          navBtn(
+            "bracket",
+            state.config.format === "RR" || state.config.format === "ROUND_ROBIN"
+              ? "Vòng bảng Tính điểm (RR)"
+              : state.config.format === "SWISS"
+              ? "Bảng đấu Thụy Sĩ (Swiss)"
+              : state.config.format === "SE"
+              ? "Loại trực tiếp (SE)"
+              : "Nhánh đấu Sơ đồ Cây (DE)",
+            <GitBranch className="w-4 h-4 text-[var(--accent-secondary)]" />,
+            `${doneMatches}/${state.matches.length}`
+          )
+        )}
+
+        {discipline === "VALORANT" &&
+          navBtn(
+            "valorant-veto",
+            "VALORANT Map Veto (OBS)",
+            <Crosshair className="w-4 h-4 text-rose-400" />,
+            `BO${state.valorantVeto.bestOf}`
           )}
 
-          {discipline === "VALORANT" &&
-            navBtn("valorant-veto", "VALORANT Map Veto (OBS)", <Crosshair className="w-4 h-4 text-rose-400" />, `BO${state.valorantVeto.bestOf}`)}
+        {navBtn(
+          "seating",
+          "Sơ đồ Chỗ ngồi (HT1 & HT2)",
+          <MapPin className="w-4 h-4 text-sky-400" />,
+          `${assignedSeats}/${state.seats.length}`
+        )}
+        {navBtn(
+          "teams-qr",
+          "Đội tuyển · QR Check-in · IP",
+          <QrCode className="w-4 h-4 text-emerald-400" />,
+          `${checkedInCount}/${state.teams.length}`
+        )}
 
-          {navBtn("seating", "Sơ đồ Chỗ ngồi (HT1 & HT2)", <MapPin className="w-4 h-4 text-veloce-cyan" />, `${state.seats.filter((s) => s.teamId).length}/${state.seats.length}`)}
-          {navBtn("teams-qr", "Đội tuyển · QR Check-in · IP", <QrCode className="w-4 h-4 text-emerald-400" />, `${checkedInCount}/${state.teams.length}`)}
-
-          <div className="pt-3 pb-1 px-3 text-[10px] font-mono uppercase text-veloce-muted">
+        {!sidebarCollapsed ? (
+          <div className="pt-3.5 pb-1 px-3 text-[10px] font-mono font-semibold tracking-wider uppercase text-veloce-muted/80">
             Vận hành & Tài chính
           </div>
-          {navBtn("disputes", "Khiếu nại & Sự cố", <AlertTriangle className="w-4 h-4 text-rose-400" />, String(openDisputes))}
-          {navBtn("deposits", "Xử phạt & Quyết toán Cọc", <Wallet className="w-4 h-4 text-amber-400" />)}
-          {navBtn("tasks", "Đầu công việc 5 Giai đoạn", <CheckSquare className="w-4 h-4 text-emerald-400" />, `${state.tasks.filter((t) => t.status === "DONE").length}/${state.tasks.length}`)}
+        ) : (
+          <div className="my-2 border-t border-white/10" />
+        )}
+        {navBtn(
+          "disputes",
+          "Khiếu nại & Sự cố",
+          <AlertTriangle className="w-4 h-4 text-rose-400" />,
+          String(openDisputes),
+          openDisputes > 0
+        )}
+        {navBtn(
+          "deposits",
+          "Xử phạt & Quyết toán Cọc",
+          <Wallet className="w-4 h-4 text-amber-400" />
+        )}
+        {navBtn(
+          "tasks",
+          "Đầu công việc 5 Giai đoạn",
+          <CheckSquare className="w-4 h-4 text-emerald-400" />,
+          `${state.tasks.filter((t) => t.status === "DONE").length}/${state.tasks.length}`
+        )}
 
-          <div className="pt-3 pb-1 px-3 text-[10px] font-mono uppercase text-veloce-muted">
+        {!sidebarCollapsed ? (
+          <div className="pt-3.5 pb-1 px-3 text-[10px] font-mono font-semibold tracking-wider uppercase text-veloce-muted/80">
             Trình chiếu & Hệ thống
           </div>
-          {navBtn("network-obs", "IP Hội trường · 4G · OBS/LED", <Wifi className="w-4 h-4 text-sky-400" />)}
-          {navBtn(
-            "admin-rbac",
-            "Phân quyền 3 Cấp & Khôi phục",
-            <Shield className="w-4 h-4 text-purple-400" />,
-            openRecoveries > 0 ? `${openRecoveries} MỚI` : undefined
-          )}
-        </div>
+        ) : (
+          <div className="my-2 border-t border-white/10" />
+        )}
+        {navBtn(
+          "network-obs",
+          "IP Hội trường · 4G · OBS/LED",
+          <Wifi className="w-4 h-4 text-sky-400" />
+        )}
+        {navBtn(
+          "admin-rbac",
+          "Phân quyền 3 Cấp & Khôi phục",
+          <Shield className="w-4 h-4 text-amber-300" />,
+          openRecoveries > 0 ? `${openRecoveries} MỚI` : undefined,
+          openRecoveries > 0
+        )}
+      </nav>
 
-        {/* Logged-in User Profile + Logout */}
-        <div className="p-3 border-t border-white/10 bg-veloce-abyss/80 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-white truncate">{currentUser.name}</div>
-              <div className="text-[10px] font-mono text-veloce-muted truncate">
-                @{currentUser.username}
+      {/* Logged-in User Profile + Logout */}
+      <div className="p-3 border-t border-white/10 bg-black/25 space-y-2">
+        {!sidebarCollapsed ? (
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center font-display font-bold text-xs text-white shrink-0">
+                {(currentUser.name || currentUser.username).slice(0, 2).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">{currentUser.name}</div>
+                <div className="text-[10px] font-mono text-veloce-muted truncate">
+                  @{currentUser.username}
+                </div>
               </div>
             </div>
-            <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 ${TIER_STYLE[currentUser.tier].cls}`}>
+            <span
+              className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md border shrink-0 ${
+                TIER_STYLE[currentUser.tier].cls
+              }`}
+            >
               {TIER_STYLE[currentUser.tier].short}
             </span>
           </div>
-          <button
-            onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 text-xs text-veloce-silver hover:text-rose-200 transition"
-          >
-            <LogOut className="w-3.5 h-3.5" /> Đăng xuất phiên làm việc
-          </button>
-        </div>
+        ) : null}
+
+        <button
+          type="button"
+          title="Đăng xuất phiên làm việc"
+          onClick={handleLogout}
+          className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.07] hover:border-rose-400/35 text-xs text-veloce-silver hover:text-rose-200 transition"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          {!sidebarCollapsed && <span>Đăng xuất phiên làm việc</span>}
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div
+      data-discipline={discipline}
+      className="min-h-screen flex text-veloce-frost"
+    >
+      {/* Desktop Collapsible Frosted Glass Sidebar */}
+      <aside
+        className={`hidden lg:flex flex-col shrink-0 h-screen sticky top-0 tactical-sidebar transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          sidebarCollapsed ? "w-[76px]" : "w-72"
+        }`}
+      >
+        {sidebarContent}
       </aside>
+
+      {/* Mobile Slide-Over Sidebar Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] h-full flex flex-col tactical-sidebar">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col overflow-x-hidden">
-        {/* Pro Top Command Bar */}
-        <header className="sticky top-0 z-20 px-6 py-3 bg-[#060D1A]/90 border-b border-white/10 backdrop-blur-xl flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-mono">
-            {connMode === "CLOUD" ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/35 text-veloce-silver">
-                <Cloud className="w-3.5 h-3.5 text-emerald-300" />
-                Cloud Live:{" "}
-                <strong className="text-emerald-300">
-                  {CLOUD_ORIGIN.replace(/^https?:\/\//, "")}
-                </strong>
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-400/35 text-veloce-silver">
-                <HardDrive className="w-3.5 h-3.5 text-amber-300" />
-                LAN Offline:{" "}
-                <strong className="text-amber-300">
-                  {state.network.lanIp}:{state.network.port}
-                </strong>
-              </span>
-            )}
-            {connMode === "CLOUD" && tursoSyncLabel && (
-              <button
-                onClick={() => setActiveTab("admin-rbac")}
-                title={`Trạng thái CSDL Turso Cloud: ${tursoSyncLabel}`}
-                className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
-                  tursoSyncLabel.startsWith("SAVED_OK") || tursoSyncLabel.startsWith("LOADED_OK")
-                    ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
-                    : "bg-amber-500/15 border-amber-400/40 text-amber-200"
-                }`}
-              >
-                DB Turso: {tursoSyncLabel.startsWith("SAVED_OK") || tursoSyncLabel.startsWith("LOADED_OK") ? "Đã lưu ✓" : tursoSyncLabel}
-              </button>
-            )}
-            {isDesktopRuntime() && (
-              <button
-                onClick={() => switchConnMode(connMode === "CLOUD" ? "LOCAL" : "CLOUD")}
-                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] text-veloce-cyan transition"
-                title="Chuyển đổi giữa Cloud 24/7 và LAN Offline"
-              >
-                {connMode === "CLOUD" ? "Chuyển LAN" : "Về Cloud 24/7"}
-              </button>
-            )}
+        {/* Frosted Top Command Bar */}
+        <header className="tactical-topbar sticky top-0 z-20 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              aria-label="Mở menu điều hướng"
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden p-2 rounded-xl bg-white/5 hover:bg-white/12 border border-white/10 text-veloce-silver"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            <div className="min-w-0">
+              <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-veloce-muted truncate">
+                {theme.fullName}
+              </div>
+              <div className="font-display font-bold text-sm sm:text-base text-white truncate">
+                {TAB_TITLES[activeTab]}
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {currentUser.tier === "ADMIN" && openRecoveries > 0 && (
-              <button
-                onClick={() => setActiveTab("admin-rbac")}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/25 border border-rose-400 text-rose-200 text-xs font-bold animate-pulse"
-              >
-                <BellRing className="w-4 h-4" /> {openRecoveries} Báo quên mật khẩu
-              </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {connMode === "CLOUD" ? (
+              <LiveStatusPill
+                tone="emerald"
+                pulse={wsConnected}
+                icon={<Cloud className="w-3.5 h-3.5 text-emerald-300" />}
+                label="Cloud:"
+                value={CLOUD_ORIGIN.replace(/^https?:\/\//, "")}
+                className="hidden xl:inline-flex"
+              />
+            ) : (
+              <LiveStatusPill
+                tone="amber"
+                pulse={wsConnected}
+                icon={<HardDrive className="w-3.5 h-3.5 text-amber-300" />}
+                label="LAN:"
+                value={`${state.network.lanIp}:${state.network.port}`}
+                className="hidden sm:inline-flex"
+              />
             )}
+
+            {connMode === "CLOUD" && tursoSyncLabel && (
+              <LiveStatusPill
+                tone={
+                  tursoSyncLabel.startsWith("SAVED_OK") ||
+                  tursoSyncLabel.startsWith("LOADED_OK")
+                    ? "emerald"
+                    : "amber"
+                }
+                onClick={() => selectTab("admin-rbac")}
+                title={`Trạng thái CSDL Turso Cloud: ${tursoSyncLabel}`}
+                label="Turso:"
+                value={
+                  tursoSyncLabel.startsWith("SAVED_OK") ||
+                  tursoSyncLabel.startsWith("LOADED_OK")
+                    ? "Đã lưu ✓"
+                    : tursoSyncLabel
+                }
+                className="hidden md:inline-flex"
+              />
+            )}
+
+            {isDesktopRuntime() && (
+              <LiveStatusPill
+                tone="neutral"
+                onClick={() => switchConnMode(connMode === "CLOUD" ? "LOCAL" : "CLOUD")}
+                title="Chuyển đổi giữa Cloud 24/7 và LAN Offline"
+                value={connMode === "CLOUD" ? "Chuyển LAN" : "Về Cloud 24/7"}
+              />
+            )}
+
+            {currentUser.tier === "ADMIN" && openRecoveries > 0 && (
+              <LiveStatusPill
+                tone="rose"
+                pulse
+                onClick={() => selectTab("admin-rbac")}
+                icon={<BellRing className="w-3.5 h-3.5" />}
+                value={`${openRecoveries} Báo quên mật khẩu`}
+              />
+            )}
+
             <button
+              type="button"
               onClick={() => setGuideOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 text-amber-300 text-xs font-bold transition"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400/12 hover:bg-amber-400/22 border border-amber-400/35 text-amber-200 text-xs font-semibold transition"
             >
-              <HelpCircle className="w-4 h-4" /> Hướng dẫn người mới
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Hướng dẫn</span>
             </button>
+
             <button
-              onClick={() => openExternal(`${getApiBase()}/checkin`, "Cổng Quét QR Check-in")}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-bold transition"
+              type="button"
+              onClick={() =>
+                openExternal(`${getApiBase()}/checkin`, "Cổng Quét QR Check-in")
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/16 hover:bg-emerald-500/26 border border-emerald-400/35 text-emerald-200 text-xs font-semibold transition"
             >
-              <QrCode className="w-3.5 h-3.5" /> Quét QR
+              <QrCode className="w-3.5 h-3.5" />
+              <span>Quét QR</span>
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-6">
+        <main className="flex-1 p-4 sm:p-6">
           <div className="max-w-[1440px] mx-auto">
             {activeTab === "overview" && (
               <div className="space-y-5">
                 <QuickStartChecklist
                   state={state}
-                  onJump={(tab) => setActiveTab(tab)}
+                  onJump={(tab) => selectTab(tab)}
                   onOpenGuide={() => setGuideOpen(true)}
                 />
-                <div className="hud-card rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <div className="text-xs font-mono text-veloce-cyan uppercase">
-                      PHENIKAA ESPORTS CLUB (PEC) · BỘ MÔN: {discipline}
+
+                {/* Esports Tactical Glass Tournament Hero */}
+                <section className="hud-card-active rounded-3xl p-6 overflow-hidden space-y-5">
+                  <TacticalOptic accent={theme.opticAccent} />
+
+                  <div className="relative flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono font-bold tracking-wider uppercase ${theme.badgeCls}`}
+                        >
+                          <Radio className="w-3 h-3" /> {theme.shortName}
+                        </span>
+                        <span className="text-[11px] font-mono text-veloce-muted">
+                          {state.config.venueName}
+                        </span>
+                      </div>
+                      <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+                        {state.config.name}
+                      </h1>
+                      <p className="text-xs text-veloce-silver">
+                        Xin chào{" "}
+                        <strong className="text-white">{currentUser.name}</strong> (
+                        {TIER_STYLE[currentUser.tier].label}) · {theme.tagline}
+                      </p>
                     </div>
-                    <h1 className="font-display text-3xl font-bold text-white mt-1">
-                      {state.config.name}
-                    </h1>
-                    <p className="text-xs text-veloce-muted mt-1">
-                      Xin chào <strong className="text-white">{currentUser.name}</strong> ({TIER_STYLE[currentUser.tier].label}) · {state.config.venueName}
-                    </p>
+
+                    <div className="flex flex-wrap gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => selectTab("setup-draw")}
+                        className="tactical-btn-primary px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                        Import Google Form / Bốc thăm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openExternal(
+                            `${getApiBase()}/led`,
+                            "Màn hình LED Hội trường 16:9"
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-white text-xs font-bold transition"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> Mở Màn hình LED
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+
+                  {/* Live Tactical KPI Strip */}
+                  <div className="relative grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-white/10">
                     <button
-                      onClick={() => setActiveTab("setup-draw")}
-                      className="px-4 py-2 rounded-xl bg-veloce-blue text-white text-xs font-bold shadow-glow"
+                      type="button"
+                      onClick={() => selectTab("teams-qr")}
+                      className="text-left p-3.5 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-white/20 transition"
                     >
-                      Import Google Form / Bốc thăm
+                      <div className="flex items-center justify-between text-[11px] font-mono text-veloce-muted">
+                        <span>CHECK-IN ĐỘI</span>
+                        <Users className="w-3.5 h-3.5 text-emerald-400" />
+                      </div>
+                      <div className="mt-1.5 font-display text-2xl font-bold text-white tabular-nums">
+                        {checkedInCount}
+                        <span className="text-sm font-mono text-veloce-muted">
+                          /{state.teams.length}
+                        </span>
+                      </div>
                     </button>
+
                     <button
-                      onClick={() => openExternal(`${getApiBase()}/led`, "Màn hình LED Hội trường 16:9")}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold"
+                      type="button"
+                      onClick={() =>
+                        selectTab(discipline === "TFT" ? "tft-lobby" : "bracket")
+                      }
+                      className="text-left p-3.5 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-white/20 transition"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" /> Mở Màn hình LED
+                      <div className="flex items-center justify-between text-[11px] font-mono text-veloce-muted">
+                        <span>{discipline === "TFT" ? "VÁN HIỆN TẠI" : "TRẬN HOÀN TẤT"}</span>
+                        <Swords className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
+                      </div>
+                      <div className="mt-1.5 font-display text-2xl font-bold text-white tabular-nums">
+                        {discipline === "TFT" ? (
+                          <>Ván {state.tft.currentRound}</>
+                        ) : (
+                          <>
+                            {doneMatches}
+                            <span className="text-sm font-mono text-veloce-muted">
+                              /{state.matches.length}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => selectTab("seating")}
+                      className="text-left p-3.5 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-white/20 transition"
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-mono text-veloce-muted">
+                        <span>CHỖ NGỒI HT1/HT2</span>
+                        <MapPin className="w-3.5 h-3.5 text-sky-400" />
+                      </div>
+                      <div className="mt-1.5 font-display text-2xl font-bold text-white tabular-nums">
+                        {assignedSeats}
+                        <span className="text-sm font-mono text-veloce-muted">
+                          /{state.seats.length}
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => selectTab("disputes")}
+                      className="text-left p-3.5 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-white/20 transition"
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-mono text-veloce-muted">
+                        <span>KHIẾU NẠI MỞ</span>
+                        <AlertTriangle
+                          className={`w-3.5 h-3.5 ${
+                            openDisputes > 0 ? "text-rose-400" : "text-veloce-muted"
+                          }`}
+                        />
+                      </div>
+                      <div
+                        className={`mt-1.5 font-display text-2xl font-bold tabular-nums ${
+                          openDisputes > 0 ? "text-rose-300" : "text-emerald-300"
+                        }`}
+                      >
+                        {openDisputes}
+                      </div>
                     </button>
                   </div>
-                </div>
+                </section>
 
                 {discipline === "TFT" ? (
                   <TftLobbyView state={state} user={currentUser} />
@@ -682,25 +1036,51 @@ export function App() {
               </div>
             )}
 
-            {activeTab === "setup-draw" && <SetupAndDrawView state={state} user={currentUser} />}
-            {activeTab === "bracket" && <FormatCompetitionView state={state} user={currentUser} />}
-            {activeTab === "valorant-veto" && <ValorantVetoView state={state} user={currentUser} />}
-            {activeTab === "tft-lobby" && <TftLobbyView state={state} user={currentUser} />}
-            {activeTab === "seating" && <SeatingMapView state={state} user={currentUser} />}
-            {activeTab === "teams-qr" && <TeamsAndQrAuditView state={state} user={currentUser} />}
+            {activeTab === "setup-draw" && (
+              <SetupAndDrawView state={state} user={currentUser} />
+            )}
+            {activeTab === "bracket" && (
+              <FormatCompetitionView state={state} user={currentUser} />
+            )}
+            {activeTab === "valorant-veto" && (
+              <ValorantVetoView state={state} user={currentUser} />
+            )}
+            {activeTab === "tft-lobby" && (
+              <TftLobbyView state={state} user={currentUser} />
+            )}
+            {activeTab === "seating" && (
+              <SeatingMapView state={state} user={currentUser} />
+            )}
+            {activeTab === "teams-qr" && (
+              <TeamsAndQrAuditView state={state} user={currentUser} />
+            )}
             {activeTab === "disputes" && (
-              <DepositsDisputesTasksView state={state} user={currentUser} section="DISPUTES" />
+              <DepositsDisputesTasksView
+                state={state}
+                user={currentUser}
+                section="DISPUTES"
+              />
             )}
             {activeTab === "deposits" && (
-              <DepositsDisputesTasksView state={state} user={currentUser} section="DEPOSITS" />
+              <DepositsDisputesTasksView
+                state={state}
+                user={currentUser}
+                section="DEPOSITS"
+              />
             )}
             {activeTab === "tasks" && (
-              <DepositsDisputesTasksView state={state} user={currentUser} section="TASKS" />
+              <DepositsDisputesTasksView
+                state={state}
+                user={currentUser}
+                section="TASKS"
+              />
             )}
             {activeTab === "network-obs" && (
               <NetworkAndBroadcastView state={state} user={currentUser} />
             )}
-            {activeTab === "admin-rbac" && <AdminRbacView state={state} user={currentUser} />}
+            {activeTab === "admin-rbac" && (
+              <AdminRbacView state={state} user={currentUser} />
+            )}
           </div>
         </main>
       </div>

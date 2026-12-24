@@ -16,6 +16,7 @@ export interface GameTheme {
   sideBLabel: string;
   sideACls: string;
   sideBCls: string;
+  opticAccent: string;
 }
 
 export const VALORANT_MAPS = [
@@ -69,8 +70,8 @@ export function getGameTheme(discipline?: string): GameTheme {
       accentText: "text-[#FF4655]",
       accentBg: "bg-[#FF4655]",
       accentBorder: "border-[#FF4655]/50",
-      badgeCls: "bg-[#FF4655]/20 border-[#FF4655]/50 text-rose-200",
-      headerGradient: "from-[#FF4655]/25 via-[#111827] to-[#0F1923]",
+      badgeCls: "bg-[#FF4655]/18 border-[#FF4655]/45 text-rose-200",
+      headerGradient: "from-[#FF4655]/22 via-[#111827] to-[#0B1220]",
       cardBorder: "border-[#FF4655]/35 hover:border-[#FF4655]",
       svgStroke: "#FF4655",
       svgStrokeAlt: "#38BDF8",
@@ -79,6 +80,7 @@ export function getGameTheme(discipline?: string): GameTheme {
       sideBLabel: "DEFENSE",
       sideACls: "bg-[#FF4655]/20 text-rose-200 border-[#FF4655]/40",
       sideBCls: "bg-cyan-500/20 text-cyan-200 border-cyan-400/40",
+      opticAccent: "rgba(255, 70, 85, 0.24)",
     };
   }
   if (d === "TFT") {
@@ -87,19 +89,20 @@ export function getGameTheme(discipline?: string): GameTheme {
       shortName: "TFT",
       fullName: "ĐẤU TRƯỜNG CHÂN LÝ · TACTICIAN'S CROWN",
       tagline: "Riot Scoring 8→1 · Tie-breaker chuẩn · Cut Line Top 8 & Checkmate 20đ",
-      accentText: "text-purple-300",
-      accentBg: "bg-purple-600",
-      accentBorder: "border-purple-400/50",
-      badgeCls: "bg-purple-500/20 border-purple-400/50 text-purple-200",
-      headerGradient: "from-purple-600/25 via-[#14102B] to-[#081022]",
-      cardBorder: "border-purple-400/35 hover:border-amber-400",
-      svgStroke: "#C084FC",
-      svgStrokeAlt: "#FBBF24",
+      accentText: "text-amber-300",
+      accentBg: "bg-amber-500",
+      accentBorder: "border-amber-400/50",
+      badgeCls: "bg-amber-500/18 border-amber-400/45 text-amber-200",
+      headerGradient: "from-amber-500/20 via-[#121C34] to-[#081022]",
+      cardBorder: "border-amber-400/35 hover:border-amber-300",
+      svgStroke: "#F59E0B",
+      svgStrokeAlt: "#38BDF8",
       scoreText: "text-amber-300",
       sideALabel: "LOBBY",
       sideBLabel: "CHECKMATE",
-      sideACls: "bg-purple-500/20 text-purple-200 border-purple-400/40",
+      sideACls: "bg-sky-500/20 text-sky-200 border-sky-400/40",
       sideBCls: "bg-amber-400/20 text-amber-200 border-amber-400/40",
+      opticAccent: "rgba(245, 158, 11, 0.22)",
     };
   }
   return {
@@ -110,8 +113,8 @@ export function getGameTheme(discipline?: string): GameTheme {
     accentText: "text-veloce-cyan",
     accentBg: "bg-veloce-blue",
     accentBorder: "border-veloce-cyan/50",
-    badgeCls: "bg-veloce-blue/25 border-veloce-cyan/50 text-veloce-cyan",
-    headerGradient: "from-veloce-blue/30 via-[#0A1830] to-[#060D1A]",
+    badgeCls: "bg-veloce-blue/22 border-veloce-cyan/45 text-veloce-cyan",
+    headerGradient: "from-veloce-blue/26 via-[#0A1830] to-[#060D1A]",
     cardBorder: "border-veloce-cyan/35 hover:border-amber-400",
     svgStroke: "#21B7FF",
     svgStrokeAlt: "#F59E0B",
@@ -120,5 +123,6 @@ export function getGameTheme(discipline?: string): GameTheme {
     sideBLabel: "ĐỘI ĐỎ (RED)",
     sideACls: "bg-sky-500/20 text-sky-200 border-sky-400/40",
     sideBCls: "bg-rose-500/20 text-rose-200 border-rose-400/40",
+    opticAccent: "rgba(30, 150, 252, 0.24)",
   };
 }

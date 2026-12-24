@@ -2,25 +2,53 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --bg-abyss: #060D1A;
-  --bg-space: #0B1D3A;
-  --bg-card: #0D1E3B;
-  --blue-core: #0066D6;
-  --cyan-accent: #1E96FC;
+:root,
+[data-discipline="LIEN_QUAN"] {
+  --bg-abyss: #050b16;
+  --bg-space: #0a162b;
+  --bg-card: #0c1a33;
+  --blue-core: #0066d6;
+  --cyan-accent: #1e96fc;
+
+  --accent-primary: #1e96fc;
+  --accent-secondary: #38bdf8;
+  --accent-soft: rgba(30, 150, 252, 0.14);
+  --accent-border: rgba(56, 189, 248, 0.36);
+  --accent-glow: rgba(30, 150, 252, 0.24);
+  --ambient-top: rgba(0, 102, 214, 0.18);
+  --ambient-side: rgba(30, 150, 252, 0.11);
+}
+
+[data-discipline="VALORANT"] {
+  --accent-primary: #ff4655;
+  --accent-secondary: #fb7185;
+  --accent-soft: rgba(255, 70, 85, 0.15);
+  --accent-border: rgba(255, 70, 85, 0.4);
+  --accent-glow: rgba(255, 70, 85, 0.26);
+  --ambient-top: rgba(255, 70, 85, 0.16);
+  --ambient-side: rgba(56, 189, 248, 0.08);
+}
+
+[data-discipline="TFT"] {
+  --accent-primary: #f59e0b;
+  --accent-secondary: #fcd34d;
+  --accent-soft: rgba(245, 158, 11, 0.14);
+  --accent-border: rgba(251, 191, 36, 0.38);
+  --accent-glow: rgba(245, 158, 11, 0.24);
+  --ambient-top: rgba(245, 158, 11, 0.15);
+  --ambient-side: rgba(30, 150, 252, 0.1);
 }
 
 body {
-  background-color: #060D1A;
-  color: #F0F6FC;
-  font-family: "Be Vietnam Pro", sans-serif;
+  background-color: var(--bg-abyss);
+  color: #f0f6fc;
+  font-family: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
   background-image:
-    radial-gradient(circle at 12% 10%, rgba(0, 102, 214, 0.16), transparent 36%),
-    radial-gradient(circle at 88% 22%, rgba(30, 150, 252, 0.11), transparent 38%),
-    linear-gradient(rgba(30, 150, 252, 0.028) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(30, 150, 252, 0.028) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+    radial-gradient(ellipse 68% 48% at 14% -6%, var(--ambient-top), transparent 62%),
+    radial-gradient(ellipse 52% 44% at 90% 14%, var(--ambient-side), transparent 64%),
+    linear-gradient(180deg, #060d1b 0%, #050a14 100%);
   background-attachment: fixed;
+  transition: background-image 320ms ease;
 }
 
 body.obs-transparent {
@@ -28,16 +56,102 @@ body.obs-transparent {
   background-image: none !important;
 }
 
+/* Esports Tactical Glass — Multi-layer Frosted Surfaces */
 .hud-card {
-  background: linear-gradient(180deg, rgba(13, 30, 59, 0.9) 0%, rgba(10, 24, 48, 0.94) 100%);
-  border: 1px solid rgba(200, 212, 227, 0.13);
-  backdrop-filter: blur(10px);
+  position: relative;
+  background: linear-gradient(
+    165deg,
+    rgba(16, 33, 62, 0.72) 0%,
+    rgba(9, 20, 40, 0.84) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 30px -12px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  transition: border-color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
 }
 
 .hud-card-active {
-  background: linear-gradient(180deg, rgba(0, 102, 214, 0.24) 0%, rgba(13, 30, 59, 0.96) 100%);
-  border: 1px solid rgba(30, 150, 252, 0.55);
-  box-shadow: 0 0 24px rgba(30, 150, 252, 0.2);
+  position: relative;
+  background: linear-gradient(
+    160deg,
+    rgba(18, 38, 74, 0.84) 0%,
+    rgba(9, 21, 43, 0.92) 100%
+  );
+  border: 1px solid var(--accent-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 0 1px rgba(255, 255, 255, 0.03),
+    0 18px 42px -14px rgba(0, 0, 0, 0.75),
+    0 0 28px -8px var(--accent-glow);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+}
+
+.tactical-sidebar {
+  background: linear-gradient(
+    180deg,
+    rgba(9, 20, 41, 0.88) 0%,
+    rgba(6, 14, 29, 0.94) 100%
+  );
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+
+.tactical-topbar {
+  background: rgba(6, 13, 27, 0.74);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.03),
+    0 8px 24px -14px rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
+
+.tactical-input {
+  background: rgba(5, 11, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #f0f6fc;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.tactical-input:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.tactical-input:focus {
+  outline: none;
+  background: rgba(7, 15, 30, 0.92);
+  border-color: var(--accent-primary);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.45),
+    0 0 0 3px var(--accent-soft);
+}
+
+.tactical-btn-primary {
+  background: linear-gradient(135deg, var(--accent-primary) 0%, #0066d6 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 8px 22px -6px var(--accent-glow);
+  transition: transform 150ms ease, filter 180ms ease, box-shadow 180ms ease;
+}
+
+.tactical-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    0 12px 28px -6px var(--accent-glow);
+}
+
+.tactical-btn-primary:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 ::-webkit-scrollbar {
@@ -45,20 +159,35 @@ body.obs-transparent {
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(6, 13, 26, 0.6);
+  background: rgba(5, 11, 22, 0.55);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(30, 150, 252, 0.35);
+  background: rgba(143, 165, 194, 0.28);
   border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-border);
 }
 
 @keyframes marquee {
-  0% { transform: translateX(100%); }
-  100% { transform: translateX(-100%); }
+  0% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
 }
 
 .animate-marquee {
   display: inline-block;
   white-space: nowrap;
   animation: marquee 26s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
 }
