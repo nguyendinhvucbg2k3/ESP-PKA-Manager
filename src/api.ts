@@ -64,8 +64,33 @@ export function getWsUrl(): string {
   return base.replace(/^http/, "ws") + "/ws";
 }
 
+const AUTH_TOKEN_KEY = "veloce_auth_token_v3";
+
+export function getStoredAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return (
+      localStorage.getItem(AUTH_TOKEN_KEY) ||
+      sessionStorage.getItem(AUTH_TOKEN_KEY)
+    );
+  } catch {
+    return null;
+  }
+}
+
+export function getAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra || {}) };
+  const token = getStoredAuthToken();
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  return headers;
+}
+
 export async function apiGet<T>(path: string): Promise<T> {
-  const res = await fetch(`${getApiBase()}${path}`);
+  const res = await fetch(`${getApiBase()}${path}`, {
+    headers: getAuthHeaders(),
+  });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
@@ -73,7 +98,7 @@ export async function apiGet<T>(path: string): Promise<T> {
 export async function apiPost<T = unknown>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${getApiBase()}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
     body: body ? JSON.stringify(body) : "{}",
   });
   return res.json();
@@ -82,14 +107,17 @@ export async function apiPost<T = unknown>(path: string, body?: unknown): Promis
 export async function apiPut<T = unknown>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${getApiBase()}${path}`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
     body: body ? JSON.stringify(body) : "{}",
   });
   return res.json();
 }
 
 export async function apiDelete<T = unknown>(path: string): Promise<T> {
-  const res = await fetch(`${getApiBase()}${path}`, { method: "DELETE" });
+  const res = await fetch(`${getApiBase()}${path}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
   return res.json();
 }
 
