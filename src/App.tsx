@@ -55,8 +55,10 @@ import {
   ConnectionMode,
   apiGet,
   apiPost,
+  flushOfflineQueue,
   getApiBase,
   getConnectionMode,
+  getOfflineQueueCount,
   getWsUrl,
   isDesktopRuntime,
   pingCloudHealth,
@@ -196,6 +198,21 @@ export function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
   const [perfMode, setPerfModeState] = useState<boolean>(() => getPerfMode());
   const [uiMode, setUiModeState] = useState<UiMode>(() => getUiMode());
+  const [offlineQueued, setOfflineQueued] = useState<number>(() => getOfflineQueueCount());
+
+  // Listen for Offline Queue changes & auto-replay on reconnect
+  useEffect(() => {
+    const onQueue = () => setOfflineQueued(getOfflineQueueCount());
+    const onOnline = () => {
+      flushOfflineQueue().then(() => setOfflineQueued(getOfflineQueueCount()));
+    };
+    window.addEventListener("veloce:offline-queue", onQueue);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("veloce:offline-queue", onQueue);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
 
   const togglePerfMode = (next: boolean) => {
     persistPerfMode(next);
@@ -319,7 +336,11 @@ export function App() {
     const connectWs = () => {
       if (!alive) return;
       ws = new WebSocket(getWsUrl());
-      ws.onopen = () => alive && setWsConnected(true);
+      ws.onopen = () => {
+        if (!alive) return;
+        setWsConnected(true);
+        flushOfflineQueue().then(() => setOfflineQueued(getOfflineQueueCount()));
+      };
       ws.onmessage = (ev) => {
         if (!alive) return;
         pendingWsRaw = typeof ev.data === "string" ? ev.data : null;
@@ -1019,6 +1040,18 @@ export function App() {
                 onClick={() => selectTab("admin-rbac")}
                 icon={<BellRing className="w-3.5 h-3.5" />}
                 value={`${openRecoveries} Báo quên mật khẩu`}
+              />
+            )}
+
+            {offlineQueued > 0 && (
+              <LiveStatusPill
+                tone="amber"
+                pulse
+                onClick={() =>
+                  flushOfflineQueue().then(() => setOfflineQueued(getOfflineQueueCount()))
+                }
+                title="Có kết quả lưu tạm khi mất mạng — bấm để đồng bộ ngay"
+                value={`Chờ đồng bộ (${offlineQueued})`}
               />
             )}
 

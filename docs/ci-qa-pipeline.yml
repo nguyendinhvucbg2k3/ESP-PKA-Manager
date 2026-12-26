@@ -1,0 +1,64 @@
+name: PEC Esports 4-Tier QA Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  tier1-frontend-and-unit:
+    name: Tier 1 · Frontend Build & Unit / Static Security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:tier1
+
+  tier2-and-tier4-rust-live:
+    name: Tier 2 & 4 · Rust Build, Cargo Test, Security/IDOR/Rollback & 500 VU Load
+    runs-on: ubuntu-latest
+    needs: tier1-frontend-and-unit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci && npm run build
+      - name: Run Rust Unit Tests (Bye Seeding & BO Score Validation)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features
+      - name: Compile Rust pec-server (Linux Release)
+        run: cargo build --manifest-path src-tauri/Cargo.toml --no-default-features --bin pec-server
+      - name: Boot Real Rust pec-server & Execute Tier 2 Security/API + Tier 4 Load Spike
+        env:
+          PEC_RATE_LIMIT_MAX: "25"
+        run: |
+          ./src-tauri/target/debug/pec-server &
+          SRV_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+          PEC_TEST_BASE_URL=http://127.0.0.1:8080 npm run test:tier2
+          kill $SRV_PID || true
+          wait $SRV_PID 2>/dev/null || true
+
+          # Reboot with high rate limit for 500 VU Load & Spike SLA test
+          PEC_RATE_LIMIT_MAX=5000 ./src-tauri/target/debug/pec-server &
+          SRV_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+          PEC_TEST_BASE_URL=http://127.0.0.1:8080 npm run test:tier4
+          kill $SRV_PID || true

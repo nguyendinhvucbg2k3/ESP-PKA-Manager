@@ -155,6 +155,9 @@ export interface MatchNode {
   mapScores?: MapScore[];
   pickedHeroesA?: string[];
   pickedHeroesB?: string[];
+  version?: number;
+  lastIdempotencyKey?: string;
+  outcomeType?: "NORMAL" | "WO" | "DQ" | "BYE" | string;
 }
 
 export interface CheckInLog {

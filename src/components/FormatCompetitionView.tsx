@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { Account, AppState, MapScore, MatchNode, Team, canDo } from "../types";
-import { apiDelete, apiPost, getApiBase } from "../api";
+import { apiDelete, apiPost, enqueueOfflinePost, getApiBase } from "../api";
 import { FORMAT_META, VALORANT_MAPS, getGameTheme } from "../theme";
 import { TreeBracketView } from "./TreeBracketView";
 import { AdvancePlayoffsModal } from "./AdvancePlayoffsModal";
@@ -27,6 +27,7 @@ import {
   getFormatDefinition,
   resolveVctSubgroupTiebreaker,
 } from "../engine/tournamentRules";
+import { validateSeriesScore } from "../engine/bracketEngine";
 
 interface Props {
   state: AppState;
@@ -189,6 +190,8 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
   const [incidentNote, setIncidentNote] = useState("");
   const [incidentBusy, setIncidentBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [scoreErr, setScoreErr] = useState<string | null>(null);
+  const [offlineQueuedMsg, setOfflineQueuedMsg] = useState<string | null>(null);
 
   const matchIncidents = useMemo(
     () => (state.incidentLogs || []).filter((inc) => inc.matchId === match.id),
@@ -249,20 +252,68 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
     }
   };
 
-  const submitScore = async (status: "LIVE" | "COMPLETED", approveNow: boolean) => {
+  const submitScore = async (
+    status: "LIVE" | "COMPLETED",
+    approveNow: boolean,
+    outcomeType: "NORMAL" | "WO" | "DQ" = "NORMAL",
+    overrideWinnerId?: string
+  ) => {
+    if (saving) return;
+    setScoreErr(null);
+    setOfflineQueuedMsg(null);
+
+    const isFinal = approveNow || status === "COMPLETED";
+    if (outcomeType === "NORMAL") {
+      const check = validateSeriesScore(match.bestOf, scoreA, scoreB, isFinal, "NORMAL");
+      if (!check.ok) {
+        setScoreErr(check.message);
+        return;
+      }
+    } else {
+      const label = outcomeType === "WO" ? "Xử thắng Walkover (W.O)" : "Truất quyền thi đấu (DQ)";
+      const targetTeam = overrideWinnerId === match.teamAId ? tA : tB;
+      if (
+        !window.confirm(
+          `Xác nhận ${label} cho đội ${targetTeam ? `[${targetTeam.shortTag}] ${targetTeam.name}` : "được chọn"}? Hành động này sẽ chốt trận ngay và ghi Audit Log.`
+        )
+      ) {
+        return;
+      }
+    }
+
+    const idempotencyKey = `score-${match.id}-v${match.version ?? 0}-${scoreA}-${scoreB}-${status}-${outcomeType}-${overrideWinnerId || "none"}`;
+    const payload: Record<string, unknown> = {
+      scoreA,
+      scoreB,
+      status,
+      approveNow,
+      actorName: user?.name || "BTC",
+      mapScores: isVal ? mapScores : undefined,
+      pickedHeroesA: !isVal ? pickedHeroesA : undefined,
+      pickedHeroesB: !isVal ? pickedHeroesB : undefined,
+      expectedVersion: match.version ?? 0,
+      idempotencyKey,
+      outcomeType,
+      overrideWinnerId,
+    };
+
     setSaving(true);
     try {
-      await apiPost(`/api/matches/${match.id}/score`, {
-        scoreA,
-        scoreB,
-        status,
-        approveNow,
-        actorName: user?.name || "BTC",
-        mapScores: isVal ? mapScores : undefined,
-        pickedHeroesA: !isVal ? pickedHeroesA : undefined,
-        pickedHeroesB: !isVal ? pickedHeroesB : undefined,
-      });
+      const res = await apiPost<{ ok?: boolean; message?: string }>(
+        `/api/matches/${match.id}/score`,
+        payload
+      );
+      if (res && res.ok === false) {
+        setScoreErr(res.message || "Không thể lưu kết quả trận đấu.");
+        return;
+      }
       onClose();
+    } catch {
+      // Network dropped / Offline -> persist locally with idempotencyKey so zero data loss!
+      enqueueOfflinePost(`/api/matches/${match.id}/score`, payload);
+      setOfflineQueuedMsg(
+        "Mất kết nối mạng! Kết quả đã được lưu tạm an toàn trên thiết bị và sẽ tự đồng bộ ngay khi có mạng trở lại (không trùng điểm)."
+      );
     } finally {
       setSaving(false);
     }
@@ -337,9 +388,27 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
           )}
         </div>
 
-        {/* Series Scoreboard Header */}
-        <div className="relative grid grid-cols-11 gap-2 items-center p-4 rounded-2xl bg-black/40 border border-white/10">
-          <div className="col-span-5 text-center space-y-1.5">
+        {/* Validation / Conflict / Offline Feedback Banners */}
+        {scoreErr && (
+          <div
+            role="alert"
+            className="relative p-3 rounded-2xl bg-rose-500/15 border border-rose-400/45 text-xs text-rose-200 font-semibold"
+          >
+            ⚠ {scoreErr}
+          </div>
+        )}
+        {offlineQueuedMsg && (
+          <div
+            role="status"
+            className="relative p-3 rounded-2xl bg-amber-500/15 border border-amber-400/45 text-xs text-amber-200 font-semibold"
+          >
+            📡 {offlineQueuedMsg}
+          </div>
+        )}
+
+        {/* Series Scoreboard Header (Touch targets strictly >= 44x44px even at 360px mobile!) */}
+        <div className="relative grid grid-cols-1 sm:grid-cols-11 gap-3 sm:gap-2 items-center p-4 rounded-2xl bg-black/40 border border-white/10">
+          <div className="sm:col-span-5 text-center space-y-1.5">
             <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${theme.sideACls}`}>
               {theme.sideALabel}
             </span>
@@ -348,17 +417,29 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
             </div>
             <div className="flex items-center justify-center gap-2 pt-1">
               <button
-                onClick={() => setScoreA(Math.max(0, scoreA - 1))}
-                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold"
+                type="button"
+                aria-label="Giảm điểm Đội A"
+                disabled={saving}
+                onClick={() => {
+                  setScoreErr(null);
+                  setScoreA(Math.max(0, scoreA - 1));
+                }}
+                className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 text-white text-lg font-bold disabled:opacity-45"
               >
                 -
               </button>
-              <span className={`font-display text-4xl font-bold w-10 ${theme.scoreText}`}>
+              <span className={`font-display text-4xl font-bold w-10 tabular-nums ${theme.scoreText}`}>
                 {scoreA}
               </span>
               <button
-                onClick={() => setScoreA(scoreA + 1)}
-                className={`w-8 h-8 rounded-lg ${theme.accentBg} text-white font-bold`}
+                type="button"
+                aria-label="Tăng điểm Đội A"
+                disabled={saving}
+                onClick={() => {
+                  setScoreErr(null);
+                  setScoreA(Math.min(winTarget, scoreA + 1));
+                }}
+                className={`w-11 h-11 rounded-xl ${theme.accentBg} text-white text-lg font-bold cute-keep-white disabled:opacity-45`}
               >
                 +
               </button>
@@ -380,11 +461,11 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
             </div>
           </div>
 
-          <div className="col-span-1 text-center font-display text-xl font-bold text-veloce-muted">
+          <div className="sm:col-span-1 text-center font-display text-xl font-bold text-veloce-muted">
             VS
           </div>
 
-          <div className="col-span-5 text-center space-y-1.5">
+          <div className="sm:col-span-5 text-center space-y-1.5">
             <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${theme.sideBCls}`}>
               {theme.sideBLabel}
             </span>
@@ -393,17 +474,29 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
             </div>
             <div className="flex items-center justify-center gap-2 pt-1">
               <button
-                onClick={() => setScoreB(Math.max(0, scoreB - 1))}
-                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold"
+                type="button"
+                aria-label="Giảm điểm Đội B"
+                disabled={saving}
+                onClick={() => {
+                  setScoreErr(null);
+                  setScoreB(Math.max(0, scoreB - 1));
+                }}
+                className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 text-white text-lg font-bold disabled:opacity-45"
               >
                 -
               </button>
-              <span className={`font-display text-4xl font-bold w-10 ${theme.scoreText}`}>
+              <span className={`font-display text-4xl font-bold w-10 tabular-nums ${theme.scoreText}`}>
                 {scoreB}
               </span>
               <button
-                onClick={() => setScoreB(scoreB + 1)}
-                className={`w-8 h-8 rounded-lg ${theme.accentBg} text-white font-bold`}
+                type="button"
+                aria-label="Tăng điểm Đội B"
+                disabled={saving}
+                onClick={() => {
+                  setScoreErr(null);
+                  setScoreB(Math.min(winTarget, scoreB + 1));
+                }}
+                className={`w-11 h-11 rounded-xl ${theme.accentBg} text-white text-lg font-bold cute-keep-white disabled:opacity-45`}
               >
                 +
               </button>
@@ -676,21 +769,67 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
           )}
         </div>
 
-        {/* Action Buttons */}
+        {/* Special Outcomes: Walkover (W.O) & Disqualification (DQ) */}
+        {match.teamAId && match.teamBId && (
+          <div className="relative flex flex-wrap items-center justify-between gap-2 p-3 rounded-2xl bg-black/30 border border-white/10">
+            <span className="text-[11px] font-mono font-bold text-veloce-muted uppercase">
+              Xử lý đặc biệt (W.O / DQ):
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => submitScore("COMPLETED", true, "WO", match.teamAId)}
+                className="px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 text-[11px] font-bold disabled:opacity-40"
+              >
+                W.O {tA?.shortTag || "Đội A"}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => submitScore("COMPLETED", true, "WO", match.teamBId)}
+                className="px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 text-[11px] font-bold disabled:opacity-40"
+              >
+                W.O {tB?.shortTag || "Đội B"}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => submitScore("COMPLETED", true, "DQ", match.teamBId)}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-[11px] font-bold disabled:opacity-40"
+              >
+                DQ {tA?.shortTag || "Đội A"}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => submitScore("COMPLETED", true, "DQ", match.teamAId)}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-[11px] font-bold disabled:opacity-40"
+              >
+                DQ {tB?.shortTag || "Đội B"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Action Buttons (Mobile touch-friendly >= 44px height) */}
         <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-white/10">
           <button
+            type="button"
             disabled={saving}
             onClick={() => submitScore("LIVE", false)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/50 text-amber-200 text-xs font-bold"
+            className="inline-flex items-center gap-1.5 px-4 min-h-[44px] rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/50 text-amber-200 text-xs font-bold disabled:opacity-45"
           >
-            <Play className="w-3.5 h-3.5" /> Đang thi đấu (LIVE trên OBS)
+            <Play className="w-3.5 h-3.5" /> {saving ? "Đang lưu..." : "Đang thi đấu (LIVE trên OBS)"}
           </button>
           <button
+            type="button"
             disabled={saving || scoreA === scoreB}
             onClick={() => submitScore("COMPLETED", true)}
-            className={`inline-flex items-center gap-1.5 px-5 py-2 rounded-xl ${theme.accentBg} hover:opacity-90 text-white text-xs font-bold shadow-glow disabled:opacity-40`}
+            className={`inline-flex items-center gap-1.5 px-5 min-h-[44px] rounded-xl ${theme.accentBg} hover:opacity-90 text-white cute-keep-white text-xs font-bold shadow-glow disabled:opacity-40`}
           >
-            <CheckCircle2 className="w-4 h-4" /> Chốt tỉ số & Cập nhật Bảng/Nhánh
+            <CheckCircle2 className="w-4 h-4" />{" "}
+            {saving ? "Đang chốt..." : "Chốt tỉ số & Cập nhật Bảng/Nhánh"}
           </button>
         </div>
       </div>

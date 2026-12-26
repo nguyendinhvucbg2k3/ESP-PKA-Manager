@@ -105,7 +105,89 @@ export async function apiPost<T = unknown>(path: string, body?: unknown): Promis
     headers: getAuthHeaders({ "Content-Type": "application/json" }),
     body: body ? JSON.stringify(body) : "{}",
   });
-  return res.json();
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return {
+      ok: false,
+      message:
+        res.status >= 500
+          ? "Máy chủ đang bận xử lý. Vui lòng thử lại sau giây lát."
+          : `Yêu cầu không thành công (mã HTTP ${res.status}).`,
+    } as T;
+  }
+}
+
+/* ==================== OFFLINE RESILIENCE QUEUE (P1 CHAOS GUARD) ==================== */
+const OFFLINE_QUEUE_KEY = "veloce_offline_queue_v1";
+
+export interface OfflineQueuedOp {
+  id: string;
+  path: string;
+  body: Record<string, unknown>;
+  createdAt: number;
+}
+
+function readOfflineQueue(): OfflineQueuedOp[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeOfflineQueue(items: OfflineQueuedOp[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(items));
+    window.dispatchEvent(new CustomEvent("veloce:offline-queue", { detail: items.length }));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function getOfflineQueueCount(): number {
+  return readOfflineQueue().length;
+}
+
+export function enqueueOfflinePost(path: string, body: Record<string, unknown>): void {
+  const queue = readOfflineQueue();
+  const id = String(body.idempotencyKey || `${path}-${Date.now()}`);
+  if (!queue.some((q) => q.id === id)) {
+    queue.push({ id, path, body, createdAt: Date.now() });
+    writeOfflineQueue(queue);
+  }
+}
+
+export async function flushOfflineQueue(): Promise<{ synced: number; remaining: number }> {
+  const queue = readOfflineQueue();
+  if (queue.length === 0) return { synced: 0, remaining: 0 };
+  const remaining: OfflineQueuedOp[] = [];
+  let synced = 0;
+  for (const item of queue) {
+    try {
+      const res = await fetch(`${getApiBase()}${item.path}`, {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(item.body),
+      });
+      if (res.ok || res.status === 400 || res.status === 403 || res.status === 409) {
+        // Server received & decided (either succeeded, idempotent, or business rejection)
+        synced += 1;
+      } else {
+        remaining.push(item);
+      }
+    } catch {
+      remaining.push(item);
+    }
+  }
+  writeOfflineQueue(remaining);
+  return { synced, remaining: remaining.length };
 }
 
 export async function apiPut<T = unknown>(path: string, body?: unknown): Promise<T> {

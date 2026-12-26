@@ -7,7 +7,10 @@
     "dev": "vite --port 5173",
     "build": "tsc && vite build",
     "preview": "vite preview --port 5173",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:tier1": "node tests/tier1_unit.mjs",
+    "test:tier2": "node tests/tier2_api_security.mjs",
+    "test:tier4": "node tests/tier4_load_spike.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

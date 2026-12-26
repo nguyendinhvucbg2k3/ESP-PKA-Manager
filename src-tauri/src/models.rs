@@ -163,6 +163,12 @@ pub struct MatchNode {
     pub picked_heroes_a: Vec<String>,
     #[serde(default)]
     pub picked_heroes_b: Vec<String>,
+    #[serde(default)]
+    pub version: u64,
+    #[serde(default)]
+    pub last_idempotency_key: Option<String>,
+    #[serde(default)]
+    pub outcome_type: Option<String>, // "NORMAL" | "WO" | "DQ"
 }
 
 /* ==================== VALORANT MAP VETO ==================== */

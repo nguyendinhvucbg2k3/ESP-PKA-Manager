@@ -472,6 +472,9 @@ fn build_round_robin_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                         map_scores: Vec::new(),
                         picked_heroes_a: Vec::new(),
                         picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
                     });
                 }
             }
@@ -519,6 +522,9 @@ fn build_swiss_round1_matches(teams: &[Team], default_bo: u32) -> Vec<MatchNode>
             map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
         });
     }
     matches
@@ -635,6 +641,9 @@ pub fn generate_next_swiss_round(
                 map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
             });
         }
     }
@@ -681,6 +690,9 @@ fn build_single_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
             });
         }
 
@@ -713,6 +725,9 @@ fn build_single_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
             });
         }
 
@@ -743,6 +758,9 @@ fn build_single_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
             map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
         });
     }
 
@@ -772,6 +790,9 @@ fn build_single_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
         map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
     });
     matches
 }
@@ -818,6 +839,9 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
             });
         }
 
@@ -850,6 +874,9 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
             });
         }
 
@@ -880,6 +907,9 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
             map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
         });
 
         // Lower R1 (2 matches)
@@ -911,6 +941,9 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
             });
         }
 
@@ -943,6 +976,9 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
                 map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
             });
         }
 
@@ -973,6 +1009,9 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
             map_scores: Vec::new(),
             picked_heroes_a: Vec::new(),
             picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
         });
     }
 
@@ -1002,6 +1041,9 @@ fn build_double_elim_matches(teams: &[Team], group_count: u32, default_bo: u32) 
         map_scores: Vec::new(),
         picked_heroes_a: Vec::new(),
         picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
     });
 
     matches
@@ -1046,6 +1088,9 @@ fn make_playoff_node(
         map_scores: Vec::new(),
         picked_heroes_a: Vec::new(),
         picked_heroes_b: Vec::new(),
+        version: 0,
+        last_idempotency_key: None,
+        outcome_type: None,
     }
 }
 
@@ -1257,4 +1302,214 @@ pub fn build_playoff_matches(
     }
 
     out
+}
+
+/// Generates standard tournament fold seeding order for power-of-two bracket sizes (4, 8, 16, 32, 64).
+/// Guarantees Seed #1 vs Seed #N, Seed #2 vs Seed #(N-1), so all Byes go strictly to top seeds
+/// with ZERO Bye-vs-Bye pairs.
+pub fn generate_seed_order(bracket_size: usize) -> Vec<usize> {
+    if bracket_size <= 1 {
+        return vec![1];
+    }
+    let mut order = vec![1usize, 2usize];
+    let mut size = 2usize;
+    while size < bracket_size {
+        let next_size = size * 2;
+        let mut next = Vec::with_capacity(next_size);
+        for &seed in &order {
+            next.push(seed);
+            next.push(next_size + 1 - seed);
+        }
+        order = next;
+        size = next_size;
+    }
+    order
+}
+
+/// Builds a generalized Single or Double Elimination bracket for ANY odd/even team count (e.g. 19, 27, 30 in 32-bracket).
+/// Top `bracket_size - N` seeds receive automatic Round 1 Byes and immediately advance to Round 2.
+pub fn build_seeded_elim_with_byes(
+    seeded_team_ids: &[String],
+    double_elim: bool,
+    default_bo: u32,
+) -> Vec<MatchNode> {
+    let n = seeded_team_ids.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let bracket_size = n.next_power_of_two().clamp(2, 64);
+    let total_ub_rounds = (bracket_size as f64).log2() as u32;
+    let seed_order = generate_seed_order(bracket_size);
+    let bo = default_bo.clamp(1, 7);
+
+    let mut nodes: Vec<MatchNode> = Vec::new();
+
+    // 1. Build Upper Bracket rounds 1..=total_ub_rounds
+    for r in 1..=total_ub_rounds {
+        let match_count = bracket_size >> r;
+        for s in 0..match_count {
+            let id = format!("elim-u{}-{}", r, s + 1);
+            let code = format!("UB-R{}-M{}", r, s + 1);
+            let next_win = if r < total_ub_rounds {
+                Some((
+                    format!("elim-u{}-{}", r + 1, (s / 2) + 1),
+                    if s % 2 == 0 { "A" } else { "B" },
+                ))
+            } else if double_elim {
+                Some(("elim-gf".to_string(), "A"))
+            } else {
+                None
+            };
+            let next_lose = if double_elim {
+                let lb_r = if r == 1 { 1 } else { (r - 1) * 2 };
+                // Cross-drop index flip on R2+ to avoid immediate rematches
+                let lb_slot_idx = if r == 1 {
+                    s / 2
+                } else {
+                    match_count.saturating_sub(1).saturating_sub(s)
+                };
+                let lb_slot_side = if r == 1 {
+                    if s % 2 == 0 { "A" } else { "B" }
+                } else {
+                    "A"
+                };
+                Some((format!("elim-l{}-{}", lb_r, lb_slot_idx + 1), lb_slot_side))
+            } else {
+                None
+            };
+
+            let (team_a, team_b) = if r == 1 {
+                let seed_a = seed_order[s * 2];
+                let seed_b = seed_order[s * 2 + 1];
+                (
+                    seeded_team_ids.get(seed_a - 1).cloned(),
+                    seeded_team_ids.get(seed_b - 1).cloned(),
+                )
+            } else {
+                (None, None)
+            };
+
+            let mut node = make_playoff_node(
+                &id,
+                &code,
+                if !double_elim && r == total_ub_rounds {
+                    "GRAND_FINAL"
+                } else {
+                    "UPPER"
+                },
+                r,
+                s as u32,
+                &format!("Vòng {} Nhánh Thắng", r),
+                team_a,
+                team_b,
+                bo,
+                next_win.as_ref().map(|(nid, sl)| (nid.as_str(), *sl)),
+                next_lose.as_ref().map(|(nid, sl)| (nid.as_str(), *sl)),
+            );
+
+            // Auto-complete Round 1 Bye matches (top seed vs empty slot)
+            if r == 1 && node.team_a_id.is_some() && node.team_b_id.is_none() {
+                node.status = "COMPLETED".to_string();
+                node.winner_id = node.team_a_id.clone();
+                node.outcome_type = Some("BYE".to_string());
+                node.round_label = "Miễn đấu (BYE)".to_string();
+            } else if r == 1 && node.team_b_id.is_some() && node.team_a_id.is_none() {
+                node.status = "COMPLETED".to_string();
+                node.winner_id = node.team_b_id.clone();
+                node.outcome_type = Some("BYE".to_string());
+                node.round_label = "Miễn đấu (BYE)".to_string();
+            }
+            nodes.push(node);
+        }
+    }
+
+    // 2. Propagate Round 1 Bye winners directly into Round 2 slots
+    let bye_advances: Vec<(String, String, String)> = nodes
+        .iter()
+        .filter(|m| m.round == 1 && m.outcome_type.as_deref() == Some("BYE"))
+        .filter_map(|m| {
+            Some((
+                m.next_win_match_id.clone()?,
+                m.next_win_slot.clone()?,
+                m.winner_id.clone()?,
+            ))
+        })
+        .collect();
+    for (target_id, slot, winner_id) in bye_advances {
+        if let Some(target) = nodes.iter_mut().find(|m| m.id == target_id) {
+            if slot == "A" {
+                target.team_a_id = Some(winner_id);
+            } else {
+                target.team_b_id = Some(winner_id);
+            }
+        }
+    }
+
+    if double_elim {
+        nodes.push(make_playoff_node(
+            "elim-gf",
+            "GF-01",
+            "GRAND_FINAL",
+            total_ub_rounds + 1,
+            0,
+            "Chung kết Tổng",
+            None,
+            None,
+            bo.max(5),
+            None,
+            None,
+        ));
+    }
+
+    nodes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_27_teams_in_32_bracket_byes_go_strictly_to_top_5_seeds() {
+        let ids: Vec<String> = (1..=27).map(|i| format!("seed-{}", i)).collect();
+        let matches = build_seeded_elim_with_byes(&ids, true, 3);
+        let r1: Vec<&MatchNode> = matches.iter().filter(|m| m.bracket_side == "UPPER" && m.round == 1).collect();
+        assert_eq!(r1.len(), 16);
+
+        let byes: Vec<&MatchNode> = r1.iter().copied().filter(|m| m.outcome_type.as_deref() == Some("BYE")).collect();
+        assert_eq!(byes.len(), 5, "27 teams in 32-bracket must yield exactly 5 Byes");
+
+        // Zero Bye-vs-Bye pairs
+        for m in &r1 {
+            assert!(m.team_a_id.is_some() || m.team_b_id.is_some(), "Found Bye-vs-Bye match {}", m.code);
+        }
+
+        // Top 5 seeds receive all 5 Byes and are already populated in Round 2
+        let mut bye_winners: Vec<String> = byes.iter().filter_map(|m| m.winner_id.clone()).collect();
+        bye_winners.sort();
+        assert_eq!(bye_winners, vec!["seed-1", "seed-2", "seed-3", "seed-4", "seed-5"]);
+
+        let r2: Vec<&MatchNode> = matches.iter().filter(|m| m.bracket_side == "UPPER" && m.round == 2).collect();
+        for expected in &bye_winners {
+            assert!(
+                r2.iter().any(|m| m.team_a_id.as_ref() == Some(expected) || m.team_b_id.as_ref() == Some(expected)),
+                "Bye winner {} was not auto-advanced to Round 2",
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn test_19_and_30_teams_no_bye_vs_bye() {
+        for count in [19usize, 30usize] {
+            let ids: Vec<String> = (1..=count).map(|i| format!("t-{}", i)).collect();
+            let matches = build_seeded_elim_with_byes(&ids, false, 3);
+            let r1: Vec<&MatchNode> = matches.iter().filter(|m| m.round == 1).collect();
+            let expected_byes = 32 - count;
+            let actual_byes = r1.iter().filter(|m| m.outcome_type.as_deref() == Some("BYE")).count();
+            assert_eq!(actual_byes, expected_byes);
+            for m in r1 {
+                assert!(m.team_a_id.is_some() || m.team_b_id.is_some());
+            }
+        }
+    }
 }

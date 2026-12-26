@@ -1,0 +1,33 @@
+Seed,TeamCode,TeamName,ShortTag,Group,Faculty,CheckIn,R1_Match,R1_Score,R2_Match,QF_Match,SF_Match,GF_Match,Notes
+1,PEC-01,Đội Tuyển Điện Tử ĐH Phenikaa [VN],PK01,A,CNTT,READY,M1 (vs Seed 32),,R2-1,QF-1,SF-1,GF-1,Hạt giống #1 (Nhận Bye nếu <32 đội)
+2,PEC-02,Phenikaa Phoenix Gaming,PK02,B,CNTT,READY,M9 (vs Seed 31),,R2-5,QF-3,SF-2,GF-1,Hạt giống #2 (Nhận Bye nếu <31 đội)
+3,PEC-03,Kinh Tế Thunder Esports,PK03,C,Kinh Tế,READY,M5 (vs Seed 30),,R2-3,QF-2,SF-1,GF-1,Hạt giống #3 (Nhận Bye nếu <30 đội)
+4,PEC-04,Cơ Khí Cyber Wolves,PK04,D,Cơ Khí,READY,M13 (vs Seed 29),,R2-7,QF-4,SF-2,GF-1,Hạt giống #4 (Nhận Bye nếu <29 đội)
+5,PEC-05,Dược Phẩm Nova Squad,PK05,A,Dược,READY,M3 (vs Seed 28),,R2-2,QF-1,SF-1,GF-1,Hạt giống #5 (Nhận Bye nếu <28 đội)
+6,PEC-06,Ngôn Ngữ Anh Starlight,PK06,B,Ngoại Ngữ,READY,M11 (vs Seed 27),,R2-6,QF-3,SF-2,GF-1,
+7,PEC-07,Khoa Học Máy Tính Titans,PK07,C,CNTT,READY,M7 (vs Seed 26),,R2-4,QF-2,SF-1,GF-1,
+8,PEC-08,Điện Tử Viễn Thông Spark,PK08,D,Điện Tử,READY,M15 (vs Seed 25),,R2-8,QF-4,SF-2,GF-1,
+9,PEC-09,Quản Trị Kinh Doanh Apex,PK09,A,Kinh Tế,READY,M4 (vs Seed 24),,R2-2,QF-1,SF-1,GF-1,
+10,PEC-10,Tự Động Hóa Mecha Five,PK10,B,Cơ Khí,READY,M12 (vs Seed 23),,R2-6,QF-3,SF-2,GF-1,
+11,PEC-11,Công Nghệ Sinh Học Bio,PK11,C,Sinh Học,READY,M8 (vs Seed 22),,R2-4,QF-2,SF-1,GF-1,
+12,PEC-12,Y Đa Khoa Pulse Esports,PK12,D,Y Khoa,READY,M16 (vs Seed 21),,R2-8,QF-4,SF-2,GF-1,
+13,PEC-13,Tài Chính Ngân Hàng Gold,PK13,A,Kinh Tế,READY,M2 (vs Seed 20),,R2-1,QF-1,SF-1,GF-1,
+14,PEC-14,Kỹ Thuật Ô Tô Nitro,PK14,B,Cơ Khí,READY,M10 (vs Seed 19),,R2-5,QF-3,SF-2,GF-1,
+15,PEC-15,Trí Tuệ Nhân Tạo Neural,PK15,C,CNTT,READY,M6 (vs Seed 18),,R2-3,QF-2,SF-1,GF-1,
+16,PEC-16,Vật Liệu Mới Quantum,PK16,D,Vật Liệu,READY,M14 (vs Seed 17),,R2-7,QF-4,SF-2,GF-1,
+17,PEC-17,An Toàn Thông Tin Shield,PK17,D,CNTT,READY,M14 (vs Seed 16),,R2-7,QF-4,SF-2,GF-1,
+18,PEC-18,Logistics Express Five,PK18,C,Kinh Tế,READY,M6 (vs Seed 15),,R2-3,QF-2,SF-1,GF-1,
+19,PEC-19,Thiết Kế Đồ Họa Pixel,PK19,B,Thiết Kế,READY,M10 (vs Seed 14),,R2-5,QF-3,SF-2,GF-1,
+20,PEC-20,Kế Toán Kiểm Toán Audit,PK20,A,Kinh Tế,READY,M2 (vs Seed 13),,R2-1,QF-1,SF-1,GF-1,
+21,PEC-21,Điều Dưỡng Care Gaming,PK21,D,Điều Dưỡng,READY,M16 (vs Seed 12),,R2-8,QF-4,SF-2,GF-1,
+22,PEC-22,Du Lịch Khách Sạn Horizon,PK22,C,Du Lịch,READY,M8 (vs Seed 11),,R2-4,QF-2,SF-1,GF-1,
+23,PEC-23,Ngôn Ngữ Nhật Sakura,PK23,B,Ngoại Ngữ,READY,M12 (vs Seed 10),,R2-6,QF-3,SF-2,GF-1,
+24,PEC-24,Ngôn Ngữ Hàn Seoul Five,PK24,A,Ngoại Ngữ,READY,M4 (vs Seed 9),,R2-2,QF-1,SF-1,GF-1,
+25,PEC-25,Khoa Học Dữ Liệu Matrix,PK25,D,CNTT,READY,M15 (vs Seed 8),,R2-8,QF-4,SF-2,GF-1,
+26,PEC-26,Kỹ Thuật Hóa Học Blaze,PK26,C,Hóa Học,READY,M7 (vs Seed 7),,R2-4,QF-2,SF-1,GF-1,
+27,PEC-27,Luật Kinh Tế Justice,PK27,B,Luật,READY,M11 (vs Seed 6),,R2-6,QF-3,SF-2,GF-1,
+28,PEC-28,Truyền Thông Đa PT Media,PK28,A,Truyền Thông,READY,M3 (vs Seed 5),,R2-2,QF-1,SF-1,GF-1,BYE nếu 27 đội
+29,PEC-29,Kỹ Thuật Điều Khiển Servo,PK29,D,Cơ Điện Tử,READY,M13 (vs Seed 4),,R2-7,QF-4,SF-2,GF-1,BYE nếu 27 đội
+30,PEC-30,Thương Mại Điện Tử Cart,PK30,C,Kinh Tế,READY,M5 (vs Seed 3),,R2-3,QF-2,SF-1,GF-1,BYE nếu 27 đội
+31,PEC-31,Ngôn Ngữ Trung Dragon,PK31,B,Ngoại Ngữ,READY,M9 (vs Seed 2),,R2-5,QF-3,SF-2,GF-1,BYE nếu 27 đội
+32,PEC-32,Tân Sinh Viên K20 Rookies,PK32,A,Đại Cương,READY,M1 (vs Seed 1),,R2-1,QF-1,SF-1,GF-1,BYE nếu 27 đội

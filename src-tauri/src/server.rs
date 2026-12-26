@@ -14,7 +14,7 @@ use crate::network::{
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        ConnectInfo, Path, Query, Request, State,
+        ConnectInfo, Extension, Path, Query, Request, State,
     },
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
@@ -34,6 +34,15 @@ use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
+#[derive(Debug, Clone)]
+pub struct AuthContext {
+    pub account_id: String,
+    pub username: String,
+    pub name: String,
+    pub tier: RoleTier,
+    pub assigned_groups: Vec<String>,
+}
+
 pub struct SharedServerState {
     pub app: RwLock<AppState>,
     pub db_path: PathBuf,
@@ -41,9 +50,33 @@ pub struct SharedServerState {
     pub tunnel_child: RwLock<Option<std::process::Child>>,
     pub sessions: RwLock<HashMap<String, String>>, // session_token -> account_id
     pub failed_logins: RwLock<HashMap<String, (u32, i64)>>, // key -> (count, unlock_epoch)
+    pub rate_limits: RwLock<HashMap<String, Vec<i64>>>, // key -> recent request epoch seconds
 }
 
 impl SharedServerState {
+    /// Sliding-window 60-second rate limiter (returns true if allowed, false if exceeded)
+    pub fn check_rate_limit(&self, key: &str, default_max_per_min: usize) -> bool {
+        let max_req = std::env::var("PEC_RATE_LIMIT_MAX")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(default_max_per_min);
+        let now = chrono::Utc::now().timestamp();
+        let cutoff = now - 60;
+        if let Ok(mut map) = self.rate_limits.write() {
+            let entry = map.entry(key.to_string()).or_default();
+            entry.retain(|&ts| ts > cutoff);
+            if entry.len() >= max_req {
+                return false;
+            }
+            entry.push(now);
+            // Opportunistic cleanup so map cannot grow unboundedly
+            if map.len() > 2048 {
+                map.retain(|_, v| v.iter().any(|&ts| ts > cutoff));
+            }
+        }
+        true
+    }
     pub fn persist_and_broadcast(&self) {
         if let Ok(guard) = self.app.read() {
             let public_state = PublicAppState::from(&*guard);
@@ -1449,23 +1482,282 @@ struct MatchScoreReq {
     map_scores: Option<Vec<MapScore>>,
     picked_heroes_a: Option<Vec<String>>,
     picked_heroes_b: Option<Vec<String>>,
+    expected_version: Option<u64>,
+    idempotency_key: Option<String>,
+    outcome_type: Option<String>,       // "NORMAL" | "WO" | "DQ"
+    override_winner_id: Option<String>, // required for WO / DQ
+}
+
+/// Validates BO1/BO3/BO5/BO7 series scores strictly on server (rejects impossible scores like 2-2 or 3-0 in BO3)
+pub fn validate_match_score(
+    best_of: u32,
+    score_a: u32,
+    score_b: u32,
+    is_completed: bool,
+    outcome_type: &str,
+) -> Result<(), String> {
+    let bo = best_of.max(1);
+    let win_target = (bo / 2) + 1;
+    if outcome_type == "WO" || outcome_type == "DQ" {
+        return Ok(());
+    }
+    if score_a > win_target || score_b > win_target {
+        return Err(format!(
+            "Tỉ số không hợp lệ ({}-{}): thể thức BO{} chỉ tối đa {} ván thắng.",
+            score_a, score_b, bo, win_target
+        ));
+    }
+    if score_a.saturating_add(score_b) > bo {
+        return Err(format!(
+            "Tổng số ván ({}) vượt quá giới hạn thể thức BO{}.",
+            score_a + score_b,
+            bo
+        ));
+    }
+    if is_completed {
+        if score_a == score_b {
+            return Err(format!(
+                "Không thể chốt kết thúc với tỉ số hòa ({}-{}) trong thể thức BO{}.",
+                score_a, score_b, bo
+            ));
+        }
+        if score_a.max(score_b) != win_target {
+            return Err(format!(
+                "Để chốt trận BO{}, đội thắng phải đạt đúng {} ván (hiện tại {}-{}).",
+                bo, win_target, score_a, score_b
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Recomputes every team's wins / losses / points deterministically from all COMPLETED matches.
+/// Prevents duplicate point inflation from double-clicks, retries, or match rollbacks!
+pub fn recompute_team_stats_from_matches(guard: &mut AppState) {
+    let mut stats: HashMap<String, (u32, u32, u32)> = HashMap::new();
+    for m in &guard.matches {
+        if m.status != "COMPLETED" {
+            continue;
+        }
+        let (Some(ta), Some(tb)) = (&m.team_a_id, &m.team_b_id) else {
+            continue;
+        };
+        let winner = m.winner_id.as_deref().or_else(|| {
+            if m.score_a > m.score_b {
+                Some(ta.as_str())
+            } else if m.score_b > m.score_a {
+                Some(tb.as_str())
+            } else {
+                None
+            }
+        });
+        if let Some(w) = winner {
+            let l = if w == ta.as_str() { tb.as_str() } else { ta.as_str() };
+            let w_entry = stats.entry(w.to_string()).or_insert((0, 0, 0));
+            w_entry.0 += 1;
+            w_entry.2 += 3;
+            let l_entry = stats.entry(l.to_string()).or_insert((0, 0, 0));
+            l_entry.1 += 1;
+        }
+    }
+    for t in &mut guard.teams {
+        let (w, l, pts) = stats.get(&t.id).copied().unwrap_or((0, 0, 0));
+        t.wins = w;
+        t.losses = l;
+        t.points = pts;
+    }
 }
 
 async fn update_match_score(
     State(shared): State<Arc<SharedServerState>>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<String>,
     Json(req): Json<MatchScoreReq>,
-) -> Json<Value> {
+) -> (StatusCode, Json<Value>) {
+    if !shared.check_rate_limit(&format!("score:{}", auth.account_id), 120) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "ok": false,
+                "code": "RATE_LIMITED",
+                "message": "Bạn đang gửi yêu cầu lưu điểm quá nhanh. Vui lòng đợi vài giây rồi thử lại."
+            })),
+        );
+    }
+
+    let new_version: u64;
     {
         let mut guard = shared.app.write().unwrap();
-        let actor = req.actor_name.unwrap_or_else(|| "BTC".to_string());
-        let approve = req.approve_now.unwrap_or(false);
+        let actor = req
+            .actor_name
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| auth.name.clone());
+        let outcome = req
+            .outcome_type
+            .as_deref()
+            .unwrap_or("NORMAL")
+            .trim()
+            .to_uppercase();
+        let is_wo_or_dq = outcome == "WO" || outcome == "DQ";
+        let approve = req.approve_now.unwrap_or(false) || is_wo_or_dq;
+        let is_completed = approve || req.status.as_deref() == Some("COMPLETED");
 
-        let mut win_target: Option<(String, String, String)> = None;
-        let mut lose_target: Option<(String, String, String)> = None;
-        let mut match_code = String::new();
+        let match_idx = match guard.matches.iter().position(|x| x.id == id) {
+            Some(idx) => idx,
+            None => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "ok": false, "message": "Không tìm thấy trận đấu cần cập nhật." })),
+                );
+            }
+        };
 
-        if let Some(m) = guard.matches.iter_mut().find(|x| x.id == id) {
+        // 1. Server-side Leader Group IDOR Guard
+        let match_group = guard.matches[match_idx].group.clone();
+        if auth.tier == RoleTier::Leader {
+            let allowed = auth.assigned_groups.iter().any(|g| {
+                g.eq_ignore_ascii_case("ALL") || g.eq_ignore_ascii_case(&match_group)
+            });
+            if !allowed {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "ok": false,
+                        "code": "GROUP_IDOR_DENIED",
+                        "message": format!(
+                            "Trọng tài chỉ có quyền chấm điểm các bảng được phân công ({:?}), không thể sửa trận thuộc bảng {}.",
+                            auth.assigned_groups, match_group
+                        )
+                    })),
+                );
+            }
+        }
+
+        // 2. Idempotency Guard (blocks duplicate points/writes on double-click or network retry)
+        if let Some(ref key) = req.idempotency_key {
+            if !key.trim().is_empty()
+                && guard.matches[match_idx].last_idempotency_key.as_deref() == Some(key.as_str())
+            {
+                return (
+                    StatusCode::OK,
+                    Json(json!({
+                        "ok": true,
+                        "idempotent": true,
+                        "version": guard.matches[match_idx].version
+                    })),
+                );
+            }
+        }
+
+        // 3. Optimistic Locking (prevents silent overwrite when 2 referees edit the same match concurrently)
+        if let Some(expected) = req.expected_version {
+            let current = guard.matches[match_idx].version;
+            if current != expected {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "ok": false,
+                        "code": "VERSION_CONFLICT",
+                        "currentVersion": current,
+                        "message": "Trận đấu vừa được trọng tài khác cập nhật! Hãy làm mới và kiểm tra lại tỉ số trước khi lưu."
+                    })),
+                );
+            }
+        }
+
+        let best_of = guard.matches[match_idx].best_of.max(1);
+        let win_target = (best_of / 2) + 1;
+        let team_a_id = guard.matches[match_idx].team_a_id.clone();
+        let team_b_id = guard.matches[match_idx].team_b_id.clone();
+
+        // 4. Compute effective score & winner (validating BO rules OR applying W.O / DQ)
+        let (eff_score_a, eff_score_b, new_winner, new_loser) = if is_wo_or_dq {
+            let chosen = req.override_winner_id.clone().or_else(|| {
+                if req.score_a >= req.score_b {
+                    team_a_id.clone()
+                } else {
+                    team_b_id.clone()
+                }
+            });
+            match (&chosen, &team_a_id, &team_b_id) {
+                (Some(w), Some(ta), _) if w == ta => {
+                    (win_target, 0, team_a_id.clone(), team_b_id.clone())
+                }
+                (Some(w), _, Some(tb)) if w == tb => {
+                    (0, win_target, team_b_id.clone(), team_a_id.clone())
+                }
+                _ => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({
+                            "ok": false,
+                            "code": "INVALID_OUTCOME_WINNER",
+                            "message": "Xử thắng W.O / DQ yêu cầu chọn đúng đội hợp lệ đang thi đấu trong trận."
+                        })),
+                    );
+                }
+            }
+        } else {
+            if let Err(err_msg) =
+                validate_match_score(best_of, req.score_a, req.score_b, is_completed, &outcome)
+            {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "code": "INVALID_SCORE", "message": err_msg })),
+                );
+            }
+            if is_completed {
+                let w = if req.score_a > req.score_b {
+                    team_a_id.clone()
+                } else {
+                    team_b_id.clone()
+                };
+                let l = if w == team_a_id {
+                    team_b_id.clone()
+                } else {
+                    team_a_id.clone()
+                };
+                (req.score_a, req.score_b, w, l)
+            } else {
+                (req.score_a, req.score_b, None, None)
+            }
+        };
+
+        // 5. Safe Rollback Guard: block changing winner if downstream match already started or finished
+        let prev_status = guard.matches[match_idx].status.clone();
+        let prev_winner = guard.matches[match_idx].winner_id.clone();
+        let next_win_id = guard.matches[match_idx].next_win_match_id.clone();
+        let next_win_slot = guard.matches[match_idx].next_win_slot.clone();
+        let next_lose_id = guard.matches[match_idx].next_lose_match_id.clone();
+        let next_lose_slot = guard.matches[match_idx].next_lose_slot.clone();
+
+        let is_rollback = prev_status == "COMPLETED" && prev_winner != new_winner;
+        if is_rollback {
+            for downstream_id in [next_win_id.as_deref(), next_lose_id.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(dm) = guard.matches.iter().find(|x| x.id == downstream_id) {
+                    if dm.status == "LIVE" || dm.status == "COMPLETED" {
+                        return (
+                            StatusCode::CONFLICT,
+                            Json(json!({
+                                "ok": false,
+                                "code": "DOWNSTREAM_LOCKED",
+                                "message": format!(
+                                    "Không thể hoàn tác vì trận vòng sau ({}) đang {}! Hãy hoàn tác trận {} trước.",
+                                    dm.code, dm.status, dm.code
+                                )
+                            })),
+                        );
+                    }
+                }
+            }
+        }
+
+        // Apply update atomically under write lock
+        let match_code = {
+            let m = &mut guard.matches[match_idx];
             if let Some(ms) = req.map_scores {
                 m.map_scores = ms;
             }
@@ -1475,73 +1767,76 @@ async fn update_match_score(
             if let Some(hb) = req.picked_heroes_b {
                 m.picked_heroes_b = hb;
             }
-            m.score_a = req.score_a;
-            m.score_b = req.score_b;
+            m.score_a = eff_score_a;
+            m.score_b = eff_score_b;
             m.updated_by = Some(actor.clone());
-            match_code = m.code.clone();
+            m.version = m.version.saturating_add(1);
+            new_version = m.version;
+            if let Some(key) = req.idempotency_key.filter(|k| !k.trim().is_empty()) {
+                m.last_idempotency_key = Some(key);
+            }
+            m.outcome_type = Some(outcome.clone());
 
-            let is_completed = approve || req.status.as_deref() == Some("COMPLETED");
             if is_completed {
                 m.status = "COMPLETED".to_string();
-                let winner = if req.score_a >= req.score_b {
-                    m.team_a_id.clone()
-                } else {
-                    m.team_b_id.clone()
-                };
-                let loser = if winner == m.team_a_id {
-                    m.team_b_id.clone()
-                } else {
-                    m.team_a_id.clone()
-                };
-                m.winner_id = winner.clone();
-
-                if let (Some(w_id), Some(next_id), Some(slot)) =
-                    (winner, m.next_win_match_id.clone(), m.next_win_slot.clone())
-                {
-                    win_target = Some((next_id, slot, w_id));
-                }
-                if let (Some(l_id), Some(next_id), Some(slot)) =
-                    (loser, m.next_lose_match_id.clone(), m.next_lose_slot.clone())
-                {
-                    lose_target = Some((next_id, slot, l_id));
-                }
-            } else if let Some(st) = req.status {
-                m.status = st;
+                m.winner_id = new_winner.clone();
             } else {
-                m.status = "PENDING_APPROVAL".to_string();
+                m.status = req.status.unwrap_or_else(|| "LIVE".to_string());
+                m.winner_id = None;
+            }
+            m.code.clone()
+        };
+
+        // Update or revoke downstream bracket slots cleanly
+        if let (Some(nid), Some(slot)) = (next_win_id, next_win_slot) {
+            if let Some(nm) = guard.matches.iter_mut().find(|x| x.id == nid) {
+                if slot == "A" {
+                    nm.team_a_id = new_winner.clone();
+                } else {
+                    nm.team_b_id = new_winner.clone();
+                }
+            }
+        }
+        if let (Some(nid), Some(slot)) = (next_lose_id, next_lose_slot) {
+            if let Some(nm) = guard.matches.iter_mut().find(|x| x.id == nid) {
+                if slot == "A" {
+                    nm.team_a_id = new_loser.clone();
+                } else {
+                    nm.team_b_id = new_loser.clone();
+                }
             }
         }
 
-        if let Some((next_id, slot, w_id)) = win_target {
-            if let Some(nm) = guard.matches.iter_mut().find(|x| x.id == next_id) {
-                if slot == "A" { nm.team_a_id = Some(w_id.clone()); } else { nm.team_b_id = Some(w_id.clone()); }
-            }
-            if let Some(t) = guard.teams.iter_mut().find(|t| t.id == w_id) {
-                t.wins += 1;
-                t.points += 3;
-            }
-        }
-        if let Some((next_id, slot, l_id)) = lose_target {
-            if let Some(nm) = guard.matches.iter_mut().find(|x| x.id == next_id) {
-                if slot == "A" { nm.team_a_id = Some(l_id.clone()); } else { nm.team_b_id = Some(l_id.clone()); }
-            }
-            if let Some(t) = guard.teams.iter_mut().find(|t| t.id == l_id) {
-                t.losses += 1;
-            }
-        }
+        // Deterministic recomputation guarantees zero duplicate stats on double-click or rollback
+        recompute_team_stats_from_matches(&mut guard);
+
+        let action_label = if outcome == "WO" {
+            "XỬ THẮNG W.O (WALKOVER)"
+        } else if outcome == "DQ" {
+            "TRUẤT QUYỀN (DQ)"
+        } else if is_rollback {
+            "HOÀN TÁC & CẬP NHẬT TỈ SỐ (ROLLBACK)"
+        } else if is_completed {
+            "CHỐT TỈ SỐ & ĐẨY CÂY"
+        } else {
+            "CẬP NHẬT TỈ SỐ"
+        };
 
         push_audit(
             &mut guard,
             &actor,
-            RoleTier::Producer,
-            if approve { "CHỐT TỈ SỐ & ĐẨY CÂY" } else { "CẬP NHẬT TỈ SỐ" },
+            auth.tier.clone(),
+            action_label,
             &match_code,
-            &format!("Tỉ số {} - {}", req.score_a, req.score_b),
+            &format!("Tỉ số {} - {} (v{} · {})", eff_score_a, eff_score_b, new_version, outcome),
             None,
         );
     }
     shared.persist_and_broadcast();
-    Json(json!({ "ok": true }))
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "version": new_version })),
+    )
 }
 
 #[derive(Deserialize)]
@@ -3327,20 +3622,26 @@ async fn require_auth_middleware(
         sessions.get(&token).cloned()
     };
 
-    let tier = match account_id {
+    let auth_ctx = match account_id {
         Some(aid) => {
             let guard = shared.app.read().unwrap();
             guard
                 .accounts
                 .iter()
                 .find(|a| a.id == aid && a.active)
-                .map(|a| a.tier.clone())
+                .map(|a| AuthContext {
+                    account_id: a.id.clone(),
+                    username: a.username.clone(),
+                    name: a.name.clone(),
+                    tier: a.tier.clone(),
+                    assigned_groups: a.assigned_groups.clone(),
+                })
         }
         None => None,
     };
 
-    let tier = match tier {
-        Some(t) => t,
+    let auth_ctx = match auth_ctx {
+        Some(ctx) => ctx,
         None => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -3352,6 +3653,7 @@ async fn require_auth_middleware(
                 .into_response();
         }
     };
+    let tier = auth_ctx.tier.clone();
 
     // Admin-only routes
     let admin_only = path.starts_with("/api/accounts")
@@ -3392,6 +3694,39 @@ async fn require_auth_middleware(
             .into_response();
     }
 
+    let mut req = req;
+    req.extensions_mut().insert(auth_ctx);
+    next.run(req).await
+}
+
+async fn public_rate_limit_middleware(
+    State(shared): State<Arc<SharedServerState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let path = req.uri().path();
+    let is_limited = path == "/api/checkin/confirm" || path == "/api/auth/forgot";
+    if is_limited {
+        let ip = req
+            .headers()
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .unwrap_or("local")
+            .trim()
+            .to_string();
+        if !shared.check_rate_limit(&format!("pub:{}:{}", path, ip), 60) {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({
+                    "ok": false,
+                    "code": "RATE_LIMITED",
+                    "message": "Quá nhiều yêu cầu trong 1 phút. Vui lòng chờ giây lát để chống spam."
+                })),
+            )
+                .into_response();
+        }
+    }
     next.run(req).await
 }
 
@@ -3405,7 +3740,11 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         .route("/api/auth/forgot", post(forgot_password_handler))
         .route("/api/checkin/lookup", get(qr_checkin_lookup))
         .route("/api/checkin/confirm", post(qr_checkin_confirm))
-        .route("/ws", get(ws_handler));
+        .route("/ws", get(ws_handler))
+        .layer(middleware::from_fn_with_state(
+            shared.clone(),
+            public_rate_limit_middleware,
+        ));
 
     let protected_api = Router::new()
         .route("/api/auth/recovery/{id}/reset", post(resolve_recovery_handler))
@@ -3484,4 +3823,28 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         }
     }
     api
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_bo_score_validation_rejects_impossible_scores() {
+        // BO3 valid
+        assert!(validate_match_score(3, 2, 0, true, "NORMAL").is_ok());
+        assert!(validate_match_score(3, 2, 1, true, "NORMAL").is_ok());
+        assert!(validate_match_score(3, 1, 1, false, "NORMAL").is_ok());
+        // BO3 invalid
+        assert!(validate_match_score(3, 2, 2, true, "NORMAL").is_err());
+        assert!(validate_match_score(3, 3, 0, true, "NORMAL").is_err());
+        assert!(validate_match_score(3, 1, 0, true, "NORMAL").is_err());
+        // BO5 valid / invalid
+        assert!(validate_match_score(5, 3, 2, true, "NORMAL").is_ok());
+        assert!(validate_match_score(5, 4, 0, true, "NORMAL").is_err());
+        assert!(validate_match_score(5, 3, 3, true, "NORMAL").is_err());
+        // W.O / DQ always allowed
+        assert!(validate_match_score(3, 0, 0, true, "WO").is_ok());
+        assert!(validate_match_score(5, 0, 0, true, "DQ").is_ok());
+    }
 }

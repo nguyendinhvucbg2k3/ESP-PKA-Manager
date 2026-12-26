@@ -36,6 +36,7 @@ pub fn create_shared_state() -> Arc<SharedServerState> {
         tunnel_child: RwLock::new(None),
         sessions: RwLock::new(std::collections::HashMap::new()),
         failed_logins: RwLock::new(std::collections::HashMap::new()),
+        rate_limits: RwLock::new(std::collections::HashMap::new()),
     })
 }
 

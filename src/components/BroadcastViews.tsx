@@ -172,11 +172,11 @@ export function BroadcastViews({ state, mode }: Props) {
       return (
         <div className="min-h-screen p-6 flex flex-col items-center gap-2.5 bg-transparent">
           <div className="hud-card-active flex items-center rounded-2xl overflow-hidden border-[#FF4655]/65">
-            <div className="px-6 py-3 bg-gradient-to-r from-[#FF4655]/30 to-transparent min-w-[230px] text-right">
+            <div className="px-6 py-3 bg-gradient-to-r from-[#FF4655]/30 to-transparent min-w-[230px] max-w-[300px] text-right">
               <div className="text-[10px] font-mono text-rose-300 tracking-[0.2em]">
                 ATTACK · TEAM A
               </div>
-              <div className="font-display text-2xl font-bold text-white uppercase tracking-wide">
+              <div className="font-display text-2xl font-bold text-white uppercase tracking-wide truncate">
                 {tA ? tA.shortTag : "TEAM A"}
               </div>
               <div className="text-[11px] font-mono text-veloce-silver truncate">{tA?.name}</div>
@@ -197,11 +197,11 @@ export function BroadcastViews({ state, mode }: Props) {
               </span>
             </div>
 
-            <div className="px-6 py-3 bg-gradient-to-l from-sky-500/25 to-transparent min-w-[230px] text-left">
+            <div className="px-6 py-3 bg-gradient-to-l from-sky-500/25 to-transparent min-w-[230px] max-w-[300px] text-left">
               <div className="text-[10px] font-mono text-sky-300 tracking-[0.2em]">
                 DEFENSE · TEAM B
               </div>
-              <div className="font-display text-2xl font-bold text-white uppercase tracking-wide">
+              <div className="font-display text-2xl font-bold text-white uppercase tracking-wide truncate">
                 {tB ? tB.shortTag : "TEAM B"}
               </div>
               <div className="text-[11px] font-mono text-veloce-silver truncate">{tB?.name}</div>
@@ -231,10 +231,13 @@ export function BroadcastViews({ state, mode }: Props) {
     return (
       <div className="min-h-screen p-6 flex items-start justify-center bg-transparent">
         <div className="hud-card-active flex items-center rounded-2xl overflow-hidden border-veloce-cyan/60">
-          <div className="px-6 py-3 bg-gradient-to-r from-sky-500/30 to-transparent min-w-[240px] text-right">
-            <div className="font-display text-2xl font-bold text-white tracking-wide">
+          <div className="px-6 py-3 bg-gradient-to-r from-sky-500/30 to-transparent min-w-[240px] max-w-[320px] text-right">
+            <div className="font-display text-2xl font-bold text-white tracking-wide truncate">
               {tA ? tA.shortTag : "TEAM A"}
             </div>
+            {tA?.name && (
+              <div className="text-[11px] font-mono text-veloce-silver truncate">{tA.name}</div>
+            )}
             <div className="flex items-center justify-end gap-1.5 mt-1">
               {Array.from({ length: winTarget }).map((_, i) => (
                 <span
@@ -264,10 +267,13 @@ export function BroadcastViews({ state, mode }: Props) {
             </span>
           </div>
 
-          <div className="px-6 py-3 bg-gradient-to-l from-rose-500/28 to-transparent min-w-[240px] text-left">
-            <div className="font-display text-2xl font-bold text-white tracking-wide">
+          <div className="px-6 py-3 bg-gradient-to-l from-rose-500/28 to-transparent min-w-[240px] max-w-[320px] text-left">
+            <div className="font-display text-2xl font-bold text-white tracking-wide truncate">
               {tB ? tB.shortTag : "TEAM B"}
             </div>
+            {tB?.name && (
+              <div className="text-[11px] font-mono text-veloce-silver truncate">{tB.name}</div>
+            )}
             <div className="flex items-center justify-start gap-1.5 mt-1">
               {Array.from({ length: winTarget }).map((_, i) => (
                 <span
