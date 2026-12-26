@@ -626,6 +626,7 @@ pub fn create_seed_state() -> AppState {
             ip: Some("127.0.0.1".into()),
         }],
         incident_logs: Vec::new(),
+        custom_theme: CustomThemeConfig::default(),
         last_backup_at: None,
         active_sessions: HashMap::new(),
     }

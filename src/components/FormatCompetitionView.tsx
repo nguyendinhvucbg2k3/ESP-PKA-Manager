@@ -699,7 +699,7 @@ export function GameScoreModal({ match, state, user, onClose }: ScoreModalProps)
 }
 
 /* ==================== UNIFIED GAME x FORMAT VIEW ==================== */
-export function FormatCompetitionView({
+export const FormatCompetitionView = React.memo(function FormatCompetitionView({
   state,
   user,
   obsMode = false,
@@ -710,8 +710,14 @@ export function FormatCompetitionView({
   const theme = getGameTheme(state.config.discipline);
   const isVal = theme.id === "VALORANT";
   const canOperate = canDo(user, "OPS_CORE");
-  const activeFmt = getFormatDefinition(state.config.discipline, state.config.format);
-  const ruleset = { ...activeFmt.defaultRuleset, ...(state.config.rulesetConfig || {}) };
+  const activeFmt = useMemo(
+    () => getFormatDefinition(state.config.discipline, state.config.format),
+    [state.config.discipline, state.config.format]
+  );
+  const ruleset = useMemo(
+    () => ({ ...activeFmt.defaultRuleset, ...(state.config.rulesetConfig || {}) }),
+    [activeFmt.defaultRuleset, state.config.rulesetConfig]
+  );
 
   const [group, setGroup] = useState<string>(state.led.activeBracketGroup || "A");
   const [editing, setEditing] = useState<MatchNode | null>(null);
@@ -722,14 +728,121 @@ export function FormatCompetitionView({
   );
   const [advanceModalOpen, setAdvanceModalOpen] = useState(false);
 
-  const stage1MatchesAll = state.matches.filter((m) => m.group !== "PLAYOFFS");
-  const stage1DoneAll = stage1MatchesAll.filter((m) => m.status === "COMPLETED").length;
-  const playoffMatchesAll = state.matches.filter(
-    (m) => m.group === "PLAYOFFS" && m.id !== "m-grand-final"
-  );
-  const playoffDoneAll = playoffMatchesAll.filter((m) => m.status === "COMPLETED").length;
+  // Memoized O(1) team lookup & stage partition (ALL hooks strictly before any early return!)
+  const teamMap = useMemo(() => {
+    const m = new Map<string, Team>();
+    for (const t of state.teams) m.set(t.id, t);
+    return m;
+  }, [state.teams]);
+
+  const { stage1MatchesAll, stage1DoneAll, playoffMatchesAll, playoffDoneAll } = useMemo(() => {
+    const s1: MatchNode[] = [];
+    const po: MatchNode[] = [];
+    let s1Done = 0;
+    let poDone = 0;
+    for (const m of state.matches) {
+      if (m.group === "PLAYOFFS") {
+        if (m.id !== "m-grand-final") {
+          po.push(m);
+          if (m.status === "COMPLETED") poDone += 1;
+        }
+      } else {
+        s1.push(m);
+        if (m.status === "COMPLETED") s1Done += 1;
+      }
+    }
+    return {
+      stage1MatchesAll: s1,
+      stage1DoneAll: s1Done,
+      playoffMatchesAll: po,
+      playoffDoneAll: poDone,
+    };
+  }, [state.matches]);
+
   const hasPlayoffs = playoffMatchesAll.length > 0;
   const canManagePlayoffs = canDo(user, "SETUP_DRAW");
+
+  const isRoundRobinFormat =
+    format === "RR" ||
+    format === "ROUND_ROBIN" ||
+    format === "RR_TO_SE" ||
+    format === "RR_TO_DE" ||
+    format === "BOUNTY_RR";
+  const isSwiss = format === "SWISS" || format === "SWISS_TO_DE";
+  const isPlayoffsActive = !standingsOnly && stageView === "PLAYOFFS" && hasPlayoffs;
+  const isTreeOnlyStage1 = !standingsOnly && !isRoundRobinFormat && !isSwiss;
+
+  const groups = useMemo(
+    () =>
+      Array.from({ length: Math.min(8, Math.max(1, state.config.groupCount)) }, (_, i) =>
+        String.fromCharCode(65 + i)
+      ),
+    [state.config.groupCount]
+  );
+
+  const safeGroup = groups.includes(group) ? group : groups[0] || "A";
+  const activeGroup = obsMode
+    ? state.led.activeBracketGroup && state.led.activeBracketGroup !== "PLAYOFFS"
+      ? state.led.activeBracketGroup
+      : "A"
+    : safeGroup;
+
+  // Skip heavy Stage-1 table computations while viewing Playoffs or Tree-only formats
+  const needsTableData = !isPlayoffsActive && !isTreeOnlyStage1;
+
+  const scopedMatches = useMemo(() => {
+    if (!needsTableData) return [];
+    if (isSwiss) return state.matches.filter((m) => m.bracketSide === "SWISS");
+    return state.matches.filter((m) => m.group === activeGroup);
+  }, [needsTableData, state.matches, isSwiss, activeGroup]);
+
+  const standings = useMemo(() => {
+    if (!needsTableData) return [];
+    return computeStandings(
+      state.teams,
+      scopedMatches,
+      isSwiss ? undefined : activeGroup,
+      isVal && (ruleset.valSubgroupTiebreaker ?? true)
+    );
+  }, [
+    needsTableData,
+    state.teams,
+    scopedMatches,
+    isSwiss,
+    activeGroup,
+    isVal,
+    ruleset.valSubgroupTiebreaker,
+  ]);
+
+  const rounds = useMemo(() => {
+    if (!needsTableData) return [];
+    const map = new Map<number, MatchNode[]>();
+    for (const m of scopedMatches) {
+      const arr = map.get(m.round) || [];
+      arr.push(m);
+      map.set(m.round, arr);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+  }, [needsTableData, scopedMatches]);
+
+  // Swiss record buckets (3-0, 2-0, 2-1, 1-1, 1-2, 0-2, 0-3)
+  const swissBuckets = useMemo(() => {
+    if (!needsTableData || !isSwiss) return [];
+    const grouped = new Map<string, StandingRow[]>();
+    for (const r of standings) {
+      const key = `${r.wins}-${r.losses}`;
+      const arr = grouped.get(key) || [];
+      arr.push(r);
+      grouped.set(key, arr);
+    }
+    return Array.from(grouped.entries()).sort((a, b) => {
+      const [wa, la] = a[0].split("-").map(Number);
+      const [wb, lb] = b[0].split("-").map(Number);
+      return wb - wa || la - lb;
+    });
+  }, [needsTableData, isSwiss, standings]);
+
+  const getTeam = (id?: string) => (id ? teamMap.get(id) : undefined);
 
   const stageSwitcherBar = !obsMode && !standingsOnly ? (
     <div className="hud-card rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3">
@@ -852,15 +965,8 @@ export function FormatCompetitionView({
     </div>
   ) : null;
 
-  const isRoundRobinFormat =
-    format === "RR" ||
-    format === "ROUND_ROBIN" ||
-    format === "RR_TO_SE" ||
-    format === "RR_TO_DE" ||
-    format === "BOUNTY_RR";
-
   // Dedicated Stage 2: Playoffs view (preserving Stage 1 results!)
-  if (!standingsOnly && stageView === "PLAYOFFS" && hasPlayoffs) {
+  if (isPlayoffsActive) {
     return (
       <div className="space-y-4">
         {conflictBanner}
@@ -878,7 +984,7 @@ export function FormatCompetitionView({
   }
 
   // For SE / DE / GSL / TRIPLE_ELIM when NOT in standingsOnly mode, delegate to the game-themed SVG TreeBracketView
-  if (!standingsOnly && !isRoundRobinFormat && format !== "SWISS" && format !== "SWISS_TO_DE") {
+  if (isTreeOnlyStage1) {
     return (
       <div className="space-y-4">
         {conflictBanner}
@@ -894,57 +1000,6 @@ export function FormatCompetitionView({
       </div>
     );
   }
-
-  const groups = Array.from({ length: Math.min(8, Math.max(1, state.config.groupCount)) }, (_, i) =>
-    String.fromCharCode(65 + i)
-  );
-  const activeGroup = obsMode ? state.led.activeBracketGroup || "A" : group;
-  const isSwiss = format === "SWISS" || format === "SWISS_TO_DE";
-
-  const scopedMatches = useMemo(() => {
-    if (isSwiss) return state.matches.filter((m) => m.bracketSide === "SWISS");
-    return state.matches.filter((m) => m.group === activeGroup);
-  }, [state.matches, isSwiss, activeGroup]);
-
-  const standings = useMemo(
-    () =>
-      computeStandings(
-        state.teams,
-        scopedMatches,
-        isSwiss ? undefined : activeGroup,
-        isVal && (ruleset.valSubgroupTiebreaker ?? true)
-      ),
-    [state.teams, scopedMatches, isSwiss, activeGroup, isVal, ruleset.valSubgroupTiebreaker]
-  );
-
-  const rounds = useMemo(() => {
-    const map = new Map<number, MatchNode[]>();
-    for (const m of scopedMatches) {
-      const arr = map.get(m.round) || [];
-      arr.push(m);
-      map.set(m.round, arr);
-    }
-    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
-  }, [scopedMatches]);
-
-  const getTeam = (id?: string) => state.teams.find((t) => t.id === id);
-
-  // Swiss record buckets (3-0, 2-0, 2-1, 1-1, 1-2, 0-2, 0-3)
-  const swissBuckets = useMemo(() => {
-    if (!isSwiss) return [];
-    const grouped = new Map<string, StandingRow[]>();
-    for (const r of standings) {
-      const key = `${r.wins}-${r.losses}`;
-      const arr = grouped.get(key) || [];
-      arr.push(r);
-      grouped.set(key, arr);
-    }
-    return Array.from(grouped.entries()).sort((a, b) => {
-      const [wa, la] = a[0].split("-").map(Number);
-      const [wb, lb] = b[0].split("-").map(Number);
-      return wb - wa || la - lb;
-    });
-  }, [isSwiss, standings]);
 
   const qualifyCut = isSwiss ? Math.ceil(standings.length / 2) : ruleset.advancePerGroup ?? 2;
   const fmtInfo = FORMAT_META[format] || {
@@ -1331,4 +1386,4 @@ export function FormatCompetitionView({
       )}
     </div>
   );
-}
+});

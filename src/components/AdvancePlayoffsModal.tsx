@@ -138,7 +138,13 @@ export function AdvancePlayoffsModal({ state, onClose, onAdvanced }: Props) {
     [stage1Matches]
   );
 
-  const getTeam = (id: string) => state.teams.find((t) => t.id === id);
+  const teamMap = useMemo(() => {
+    const map = new Map<string, Team>();
+    for (const t of state.teams) map.set(t.id, t);
+    return map;
+  }, [state.teams]);
+
+  const getTeam = (id: string) => teamMap.get(id);
 
   const recalcSeeds = (nextCount: 4 | 8, nextFmt: "DE" | "SE" | "PAGE_DE") => {
     setQualCount(nextCount);
@@ -196,8 +202,10 @@ export function AdvancePlayoffsModal({ state, onClose, onAdvanced }: Props) {
         setErrMsg(res.message || "Không thể khởi tạo nhánh Playoffs (kiểm tra quyền truy cập).");
         return;
       }
-      onAdvanced();
-      onClose();
+      React.startTransition(() => {
+        onAdvanced();
+        onClose();
+      });
     } catch (e) {
       setErrMsg(`Lỗi kết nối máy chủ: ${(e as Error).message}`);
     } finally {

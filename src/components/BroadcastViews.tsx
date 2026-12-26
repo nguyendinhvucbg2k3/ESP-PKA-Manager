@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Radio, Trophy, Shuffle } from "lucide-react";
-import { AppState } from "../types";
+import { AppState, Team } from "../types";
 import { getGameTheme } from "../theme";
 import { FormatCompetitionView } from "./FormatCompetitionView";
 import { TftLobbyView } from "./TftLobbyView";
@@ -43,7 +43,39 @@ export function BroadcastViews({ state, mode }: Props) {
     return () => clearInterval(t);
   }, []);
 
-  const getTeam = (id?: string) => state.teams.find((t) => t.id === id);
+  const ct = state.customTheme;
+  const brandLogo = ct?.logoUrl?.trim() || "/pec-logo.png";
+  const obsAccent = ct?.enabled ? ct.obsAccentColor?.trim() || ct.accentPrimary : "";
+  const ledBgInline: React.CSSProperties = (() => {
+    if (!ct) return {};
+    if (ct.ledBgStyle === "SOLID_DARK") {
+      return { backgroundColor: ct.bgAbyss || "#050B16", backgroundImage: "none" };
+    }
+    if (ct.ledBgStyle === "WALLPAPER" && ct.wallpaperUrl) {
+      return {
+        backgroundColor: ct.bgAbyss || "#050B16",
+        backgroundImage: `linear-gradient(rgba(5,11,22,0.68), rgba(5,11,22,0.82)), url("${ct.wallpaperUrl.replace(/["\\]/g, "")}")`,
+        backgroundSize: "cover",
+        backgroundPosition: "center",
+      };
+    }
+    if (ct.ledBgStyle === "GRADIENT_STAGE") {
+      const glow = obsAccent || theme.svgStroke;
+      return {
+        backgroundColor: ct.bgAbyss || "#050B16",
+        backgroundImage: `radial-gradient(ellipse 75% 55% at 50% -10%, ${glow}44, transparent 65%), linear-gradient(180deg, ${ct.bgCard || "#0C1A33"} 0%, ${ct.bgAbyss || "#050B16"} 100%)`,
+      };
+    }
+    return {};
+  })();
+
+  const teamMap = useMemo(() => {
+    const map = new Map<string, Team>();
+    for (const t of state.teams) map.set(t.id, t);
+    return map;
+  }, [state.teams]);
+
+  const getTeam = (id?: string) => (id ? teamMap.get(id) : undefined);
 
   // 1. OBS TRANSPARENT BRACKET / FORMAT OVERLAY (Adaptive by Game & Format)
   if (mode === "OBS_BRACKET") {
@@ -51,14 +83,21 @@ export function BroadcastViews({ state, mode }: Props) {
       <div className="min-h-screen p-6 bg-transparent">
         <div
           className={`hud-card-active inline-flex items-center gap-3 px-4 py-2.5 rounded-2xl border ${theme.accentBorder} mb-4 overflow-hidden`}
+          style={obsAccent ? { borderColor: obsAccent } : undefined}
         >
           <img
-            src="/pec-logo.png"
-            alt="PEC"
-            className="w-7 h-7 rounded-lg border border-white/15"
+            src={brandLogo}
+            alt="Logo"
+            className="w-7 h-7 rounded-lg border border-white/15 object-cover bg-black/40"
           />
-          <span className={`font-display font-bold text-lg tracking-wide ${theme.scoreText}`}>
-            {state.config.name} · {theme.shortName} · BẢNG {state.led.activeBracketGroup}
+          <span
+            className={`font-display font-bold text-lg tracking-wide ${theme.scoreText}`}
+            style={obsAccent ? { color: obsAccent } : undefined}
+          >
+            {state.config.name} · {theme.shortName} ·{" "}
+            {state.led.activeBracketGroup === "PLAYOFFS"
+              ? "PLAYOFFS"
+              : `BẢNG ${state.led.activeBracketGroup}`}
           </span>
         </div>
         {isTft ? (
@@ -92,9 +131,9 @@ export function BroadcastViews({ state, mode }: Props) {
         <div className="min-h-screen p-4 flex items-start justify-center bg-transparent">
           <div className="hud-card-active flex items-center gap-3 px-5 py-2.5 rounded-2xl border-amber-400/55 overflow-hidden">
             <img
-              src="/pec-logo.png"
-              alt="PEC"
-              className="w-7 h-7 rounded-lg border border-white/15"
+              src={brandLogo}
+              alt="Logo"
+              className="w-7 h-7 rounded-lg border border-white/15 object-cover bg-black/40"
             />
             <span className="font-mono text-xs font-bold text-amber-300 uppercase tracking-wider">
               TFT VÁN {state.tft.currentRound}
@@ -290,9 +329,9 @@ export function BroadcastViews({ state, mode }: Props) {
           <TacticalOptic accent={theme.opticAccent} />
           <div className="relative flex items-center gap-4">
             <img
-              src="/pec-logo.png"
-              alt="PEC"
-              className="w-12 h-12 rounded-2xl border border-white/15 shadow-glow"
+              src={brandLogo}
+              alt="Logo"
+              className="w-12 h-12 rounded-2xl border border-white/15 shadow-glow object-cover bg-black/40"
             />
             <div>
               <div className="text-xs font-mono font-bold tracking-[0.24em] text-[var(--accent-secondary)] uppercase">
@@ -360,19 +399,27 @@ export function BroadcastViews({ state, mode }: Props) {
   return (
     <div
       data-discipline={state.config.discipline}
+      style={ledBgInline}
       className="h-screen flex flex-col justify-between text-white p-6 select-none overflow-hidden gap-4"
     >
-      <header className="hud-card-active shrink-0 rounded-3xl px-6 py-4 flex items-center justify-between gap-4 overflow-hidden">
+      <header
+        className="hud-card-active shrink-0 rounded-3xl px-6 py-4 flex items-center justify-between gap-4 overflow-hidden"
+        style={obsAccent ? { borderColor: obsAccent } : undefined}
+      >
         <TacticalOptic accent={theme.opticAccent} />
         <div className="relative flex items-center gap-4">
           <img
-            src="/pec-logo.png"
-            alt="PEC"
-            className="w-12 h-12 rounded-2xl border border-white/15 shadow-glow-strong"
+            src={brandLogo}
+            alt="Logo"
+            className="w-12 h-12 rounded-2xl border border-white/15 shadow-glow-strong object-cover bg-black/40"
           />
           <div>
-            <div className={`text-xs font-mono font-bold tracking-[0.24em] uppercase ${theme.accentText}`}>
-              {state.config.clubName} · {theme.shortName} · STAGE LED REALTIME
+            <div
+              className={`text-xs font-mono font-bold tracking-[0.24em] uppercase ${theme.accentText}`}
+              style={obsAccent ? { color: obsAccent } : undefined}
+            >
+              {ct?.bannerTagline?.trim() ||
+                `${state.config.clubName} · ${theme.shortName} · STAGE LED REALTIME`}
             </div>
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-white">
               {state.config.name}

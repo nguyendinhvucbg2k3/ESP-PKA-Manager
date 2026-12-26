@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { GitBranch, ZoomIn, ZoomOut, Tv } from "lucide-react";
-import { Account, AppState, MatchNode, canDo } from "../types";
+import { Account, AppState, MatchNode, Team, canDo } from "../types";
 import { apiPost, getApiBase } from "../api";
 import { FORMAT_META, getGameTheme } from "../theme";
 import { GameScoreModal } from "./FormatCompetitionView";
@@ -18,7 +18,12 @@ const CARD_W = 248;
 const CARD_H = 88;
 const COL_GAP = 72;
 
-export function TreeBracketView({ state, user, obsMode = false, forcedGroup }: Props) {
+export const TreeBracketView = React.memo(function TreeBracketView({
+  state,
+  user,
+  obsMode = false,
+  forcedGroup,
+}: Props) {
   const { openExternal } = useExternalLink();
   const theme = getGameTheme(state.config.discipline);
   const isVal = theme.id === "VALORANT";
@@ -28,7 +33,14 @@ export function TreeBracketView({ state, user, obsMode = false, forcedGroup }: P
   const [editing, setEditing] = useState<MatchNode | null>(null);
 
   const canOperate = canDo(user, "OPS_CORE");
-  const getTeam = (id?: string) => state.teams.find((t) => t.id === id);
+
+  const teamMap = useMemo(() => {
+    const map = new Map<string, Team>();
+    for (const t of state.teams) map.set(t.id, t);
+    return map;
+  }, [state.teams]);
+
+  const getTeam = (id?: string) => (id ? teamMap.get(id) : undefined);
 
   const activeGroup = forcedGroup
     ? forcedGroup
@@ -36,38 +48,64 @@ export function TreeBracketView({ state, user, obsMode = false, forcedGroup }: P
     ? state.led.activeBracketGroup || "A"
     : group;
   const isPlayoffs = activeGroup === "PLAYOFFS";
-  const groupMatches = state.matches.filter((m) => m.group === activeGroup);
 
-  const u1 = groupMatches
-    .filter((m) => m.bracketSide === "UPPER" && m.round === 1)
-    .sort((a, b) => a.slotIndex - b.slotIndex);
-  const u2 = groupMatches
-    .filter((m) => m.bracketSide === "UPPER" && m.round === 2)
-    .sort((a, b) => a.slotIndex - b.slotIndex);
-  const u3 = groupMatches.filter((m) => m.bracketSide === "UPPER" && m.round === 3);
+  const { u1, u2, u3, l1, l2, l3, gfMatch } = useMemo(() => {
+    const groupMatches = state.matches.filter((m) => m.group === activeGroup);
+    const u1List = groupMatches
+      .filter((m) => m.bracketSide === "UPPER" && m.round === 1)
+      .sort((a, b) => a.slotIndex - b.slotIndex);
+    const u2List = groupMatches
+      .filter((m) => m.bracketSide === "UPPER" && m.round === 2)
+      .sort((a, b) => a.slotIndex - b.slotIndex);
+    const u3List = groupMatches.filter((m) => m.bracketSide === "UPPER" && m.round === 3);
 
-  const l1 = groupMatches
-    .filter((m) => m.bracketSide === "LOWER" && m.round === 1)
-    .sort((a, b) => a.slotIndex - b.slotIndex);
-  const l2 = groupMatches
-    .filter((m) => m.bracketSide === "LOWER" && m.round === 2)
-    .sort((a, b) => a.slotIndex - b.slotIndex);
-  const l3 = groupMatches.filter((m) => m.bracketSide === "LOWER" && m.round === 3);
-  const gfMatch = groupMatches.find((m) => m.bracketSide === "GRAND_FINAL");
+    const l1List = groupMatches
+      .filter((m) => m.bracketSide === "LOWER" && m.round === 1)
+      .sort((a, b) => a.slotIndex - b.slotIndex);
+    const l2List = groupMatches
+      .filter((m) => m.bracketSide === "LOWER" && m.round === 2)
+      .sort((a, b) => a.slotIndex - b.slotIndex);
+    const l3List = groupMatches.filter((m) => m.bracketSide === "LOWER" && m.round === 3);
+    const gf = groupMatches.find((m) => m.bracketSide === "GRAND_FINAL");
+    return {
+      u1: u1List,
+      u2: u2List,
+      u3: u3List,
+      l1: l1List,
+      l2: l2List,
+      l3: l3List,
+      gfMatch: gf,
+    };
+  }, [state.matches, activeGroup]);
+
   const isSingleElim = isPlayoffs
     ? l1.length === 0 && l2.length === 0 && l3.length === 0
     : format === "SE";
 
-  // Exact node coordinates for SVG tree connectors
+  // Dynamic compact coordinates for Top 4 vs Top 8 trees
+  const hasU1 = u1.length > 0;
+  const hasU2 = u2.length > 0;
+  const hasU3OrGf = u3.length > 0 || Boolean(gfMatch);
   const u1Y = [24, 134, 244, 354];
-  const u2Y = [79, 299];
-  const u3Y = [189];
+  const u2Y = hasU1 ? [79, 299] : [36, 176];
+  const u3Y = hasU1 ? [189] : hasU2 ? [106] : [36];
+  const upperCanvasH = hasU1 ? 465 : hasU2 ? 300 : 140;
+  const colShift = !hasU1 && hasU2 ? -1 : !hasU1 && !hasU2 ? -2 : 0;
 
   const l1Y = [24, 154];
   const l2Y = [24, 154];
-  const l3Y = [89];
+  const l3Y = l1.length <= 1 && l2.length === 0 ? [24] : [89];
+  const lowerCanvasH = l1.length <= 1 && l2.length === 0 ? 136 : 270;
 
-  const colX = (col: number) => 20 + col * (CARD_W + COL_GAP);
+  const colX = (col: number) => 20 + Math.max(0, col) * (CARD_W + COL_GAP);
+  const upperColX = (col: number) => colX(col + colShift);
+  const upperCanvasW = hasU1 ? 960 : hasU2 ? 640 : 320;
+  const primaryStroke = state.customTheme?.enabled
+    ? state.customTheme.obsAccentColor || state.customTheme.accentPrimary || theme.svgStroke
+    : theme.svgStroke;
+  const altStroke = state.customTheme?.enabled
+    ? state.customTheme.accentSecondary || theme.svgStrokeAlt
+    : theme.svgStrokeAlt;
 
   const openModal = (m: MatchNode) => {
     if (obsMode || !canOperate) return;
@@ -284,76 +322,79 @@ export function TreeBracketView({ state, user, obsMode = false, forcedGroup }: P
         </div>
         <div
           style={{
-            width: 960 * zoom,
-            height: 465 * zoom,
+            width: upperCanvasW * zoom,
+            height: upperCanvasH * zoom,
           }}
         >
           <div
             style={{
-              width: 960,
-              height: 465,
+              width: upperCanvasW,
+              height: upperCanvasH,
               transform: `scale(${zoom})`,
               transformOrigin: "top left",
             }}
             className="relative"
           >
             {/* SVG Connector Lines */}
-            <svg width={960} height={465} className="absolute inset-0 pointer-events-none">
+            <svg width={upperCanvasW} height={upperCanvasH} className="absolute inset-0 pointer-events-none">
               {u1.length > 0 &&
-                [0, 1].map((i) => (
+                u2.length > 0 &&
+                u1.slice(0, 2).map((_, i) => (
                   <path
                     key={`u12-a-${i}`}
                     d={connectorPath(
-                      colX(0) + CARD_W,
+                      upperColX(0) + CARD_W,
                       u1Y[i] + CARD_H / 2,
-                      colX(1),
+                      upperColX(1),
                       u2Y[0] + CARD_H / 2
                     )}
                     fill="none"
-                    stroke={theme.svgStroke}
+                    stroke={primaryStroke}
                     strokeOpacity="0.65"
                     strokeWidth="2.5"
                   />
                 ))}
               {u1.length > 2 &&
-                [2, 3].map((i) => (
+                u2.length > 1 &&
+                [2, 3].slice(0, u1.length - 2).map((i) => (
                   <path
                     key={`u12-b-${i}`}
                     d={connectorPath(
-                      colX(0) + CARD_W,
+                      upperColX(0) + CARD_W,
                       u1Y[i] + CARD_H / 2,
-                      colX(1),
+                      upperColX(1),
                       u2Y[1] + CARD_H / 2
                     )}
                     fill="none"
-                    stroke={theme.svgStroke}
+                    stroke={primaryStroke}
                     strokeOpacity="0.65"
                     strokeWidth="2.5"
                   />
                 ))}
               {u2.length > 0 &&
-                [0, 1].map((i) => (
+                hasU3OrGf &&
+                u2.map((_, i) => (
                   <path
                     key={`u23-${i}`}
                     d={connectorPath(
-                      colX(1) + CARD_W,
-                      u2Y[i] + CARD_H / 2,
-                      colX(2),
+                      upperColX(1) + CARD_W,
+                      (u2Y[i] ?? 36 + i * 140) + CARD_H / 2,
+                      upperColX(2),
                       u3Y[0] + CARD_H / 2
                     )}
                     fill="none"
-                    stroke={theme.svgStrokeAlt}
+                    stroke={altStroke}
                     strokeOpacity="0.85"
                     strokeWidth="2.5"
                   />
                 ))}
             </svg>
 
-            {u1.map((m, i) => renderNode(m, colX(0), u1Y[i] ?? 24 + i * 110, "primary"))}
-            {u2.map((m, i) => renderNode(m, colX(1), u2Y[i] ?? 79 + i * 220, "primary"))}
+            {u1.map((m, i) => renderNode(m, upperColX(0), u1Y[i] ?? 24 + i * 110, "primary"))}
+            {u2.map((m, i) => renderNode(m, upperColX(1), u2Y[i] ?? 36 + i * 140, "primary"))}
             {u3.length > 0
-              ? u3.map((m) => renderNode(m, colX(2), u3Y[0], "primary"))
-              : gfMatch && renderNode(gfMatch, colX(2), u3Y[0], "primary")}
+              ? u3.map((m) => renderNode(m, upperColX(2), u3Y[0], "primary"))
+              : gfMatch && renderNode(gfMatch, upperColX(2), u3Y[0], "primary")}
           </div>
         </div>
       </div>
@@ -364,20 +405,20 @@ export function TreeBracketView({ state, user, obsMode = false, forcedGroup }: P
           <div className="font-display text-sm font-bold tracking-[0.16em] uppercase text-amber-300 mb-2">
             NHÁNH THUA (LOWER BRACKET) — {isPlayoffs ? "PLAYOFFS" : `BẢNG ${activeGroup}`}
           </div>
-          <div style={{ width: 960 * zoom, height: 270 * zoom }}>
+          <div style={{ width: (l2.length > 0 ? 960 : 640) * zoom, height: lowerCanvasH * zoom }}>
             <div
               style={{
-                width: 960,
-                height: 270,
+                width: l2.length > 0 ? 960 : 640,
+                height: lowerCanvasH,
                 transform: `scale(${zoom})`,
                 transformOrigin: "top left",
               }}
               className="relative"
             >
-              <svg width={960} height={270} className="absolute inset-0 pointer-events-none">
+              <svg width={l2.length > 0 ? 960 : 640} height={lowerCanvasH} className="absolute inset-0 pointer-events-none">
                 {l2.length > 0 ? (
                   <>
-                    {[0, 1].map((i) => (
+                    {l1.map((_, i) => (
                       <path
                         key={`l12-${i}`}
                         d={connectorPath(
@@ -392,7 +433,7 @@ export function TreeBracketView({ state, user, obsMode = false, forcedGroup }: P
                         strokeWidth="2.5"
                       />
                     ))}
-                    {[0, 1].map((i) => (
+                    {l2.map((_, i) => (
                       <path
                         key={`l23-${i}`}
                         d={connectorPath(
@@ -415,7 +456,7 @@ export function TreeBracketView({ state, user, obsMode = false, forcedGroup }: P
                       d={connectorPath(
                         colX(0) + CARD_W,
                         l1Y[0] + CARD_H / 2,
-                        colX(2),
+                        colX(1),
                         l3Y[0] + CARD_H / 2
                       )}
                       fill="none"
@@ -429,7 +470,7 @@ export function TreeBracketView({ state, user, obsMode = false, forcedGroup }: P
 
               {l1.map((m, i) => renderNode(m, colX(0), l1Y[i], "lower"))}
               {l2.map((m, i) => renderNode(m, colX(1), l2Y[i], "lower"))}
-              {l3.map((m) => renderNode(m, colX(2), l3Y[0], "lower"))}
+              {l3.map((m) => renderNode(m, colX(l2.length > 0 ? 2 : 1), l3Y[0], "lower"))}
             </div>
           </div>
         </div>
@@ -463,4 +504,4 @@ export function TreeBracketView({ state, user, obsMode = false, forcedGroup }: P
       )}
     </div>
   );
-}
+});

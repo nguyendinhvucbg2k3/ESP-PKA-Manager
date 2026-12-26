@@ -27,9 +27,16 @@ import {
   Users,
   Swords,
   Sliders,
+  Palette,
+  Zap,
 } from "lucide-react";
 import { Account, AppState, TIER_STYLE, canDo } from "./types";
-import { getGameTheme } from "./theme";
+import {
+  applyCustomThemeToDocument,
+  getGameTheme,
+  getPerfMode,
+  setPerfMode as persistPerfMode,
+} from "./theme";
 import { getFormatDefinition } from "./engine/tournamentRules";
 import {
   LiveStatusPill,
@@ -85,6 +92,9 @@ const BroadcastViews = lazy(() =>
 const TeamManagerView = lazy(() =>
   import("./components/TeamManagerView").then((m) => ({ default: m.TeamManagerView }))
 );
+const ThemeStudioView = lazy(() =>
+  import("./components/ThemeStudioView").then((m) => ({ default: m.ThemeStudioView }))
+);
 
 type TabId =
   | "overview"
@@ -100,6 +110,7 @@ type TabId =
   | "deposits"
   | "tasks"
   | "network-obs"
+  | "theme-studio"
   | "admin-rbac";
 
 const TAB_TITLES: Record<TabId, string> = {
@@ -116,6 +127,7 @@ const TAB_TITLES: Record<TabId, string> = {
   deposits: "Xử phạt & Quyết toán Cọc",
   tasks: "Đầu công việc 5 Giai đoạn",
   "network-obs": "IP Hội trường · 4G · OBS/LED",
+  "theme-studio": "Giao diện Custom & Thương hiệu",
   "admin-rbac": "Phân quyền 3 Cấp & Khôi phục",
 };
 
@@ -169,12 +181,22 @@ export function App() {
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
+  const [perfMode, setPerfModeState] = useState<boolean>(() => getPerfMode());
 
-  // Sync active discipline to root element so CSS design tokens & ambient light adapt smoothly
+  const togglePerfMode = (next: boolean) => {
+    persistPerfMode(next);
+    setPerfModeState(next);
+  };
+
+  // Sync active discipline, custom theme (Server/DB), and local Performance Mode to root CSS tokens
   useEffect(() => {
-    const d = state?.config?.discipline || "LIEN_QUAN";
-    document.documentElement.dataset.discipline = d;
-  }, [state?.config?.discipline]);
+    applyCustomThemeToDocument(
+      state?.customTheme,
+      state?.config?.discipline,
+      perfMode,
+      path.startsWith("/obs/")
+    );
+  }, [state?.customTheme, state?.config?.discipline, perfMode, path]);
 
   // Connection Mode (CLOUD default on Desktop & Web, LOCAL LAN optional offline failover)
   const [connMode, setConnMode] = useState<ConnectionMode>(() => getConnectionMode());
@@ -255,19 +277,31 @@ export function App() {
     let ws: WebSocket | null = null;
     let keepAliveTimer: number | null = null;
     let alive = true;
+    let pendingWsRaw: string | null = null;
+    let wsRafId = 0;
+
+    const flushWsMessage = () => {
+      wsRafId = 0;
+      if (!alive || !pendingWsRaw) return;
+      const raw = pendingWsRaw;
+      pendingWsRaw = null;
+      try {
+        const parsed = JSON.parse(raw) as AppState;
+        React.startTransition(() => setState(parsed));
+      } catch {
+        // ignore malformed payload
+      }
+    };
 
     const connectWs = () => {
       if (!alive) return;
       ws = new WebSocket(getWsUrl());
       ws.onopen = () => alive && setWsConnected(true);
       ws.onmessage = (ev) => {
-        try {
-          const parsed = JSON.parse(ev.data) as AppState;
-          if (alive) {
-            React.startTransition(() => setState(parsed));
-          }
-        } catch {
-          // ignore
+        if (!alive) return;
+        pendingWsRaw = typeof ev.data === "string" ? ev.data : null;
+        if (!wsRafId && pendingWsRaw) {
+          wsRafId = window.requestAnimationFrame(flushWsMessage);
         }
       };
       ws.onclose = () => {
@@ -342,6 +376,7 @@ export function App() {
 
     return () => {
       alive = false;
+      if (wsRafId) window.cancelAnimationFrame(wsRafId);
       ws?.close();
       if (keepAliveTimer !== null) clearInterval(keepAliveTimer);
     };
@@ -616,9 +651,9 @@ export function App() {
         >
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/pec-logo.png"
+              src={state.customTheme?.logoUrl?.trim() || "/pec-logo.png"}
               alt="PEC"
-              className="w-9 h-9 rounded-xl border border-white/15 shadow-glow shrink-0"
+              className="w-9 h-9 rounded-xl border border-white/15 shadow-glow shrink-0 object-cover bg-black/40"
             />
             {!sidebarCollapsed && (
               <div className="min-w-0">
@@ -804,6 +839,12 @@ export function App() {
           <Wifi className="w-4 h-4 text-sky-400" />
         )}
         {navBtn(
+          "theme-studio",
+          "Giao diện Custom & Thương hiệu",
+          <Palette className="w-4 h-4 text-[var(--accent-secondary)]" />,
+          state.customTheme?.enabled ? "CUSTOM" : undefined
+        )}
+        {navBtn(
           "admin-rbac",
           "Phân quyền 3 Cấp & Khôi phục",
           <Shield className="w-4 h-4 text-amber-300" />,
@@ -962,6 +1003,14 @@ export function App() {
               />
             )}
 
+            <LiveStatusPill
+              tone={perfMode ? "emerald" : "neutral"}
+              onClick={() => togglePerfMode(!perfMode)}
+              title="Bật/tắt Chế độ Hiệu năng cao (tắt blur/glow cục bộ cho máy này)"
+              icon={<Zap className="w-3.5 h-3.5" />}
+              value={perfMode ? "60FPS" : "Hiệu ứng"}
+            />
+
             <button
               type="button"
               onClick={() => setGuideOpen(true)}
@@ -1016,7 +1065,8 @@ export function App() {
                       <p className="text-xs text-veloce-silver">
                         Xin chào{" "}
                         <strong className="text-white">{currentUser.name}</strong> (
-                        {TIER_STYLE[currentUser.tier].label}) · {theme.tagline}
+                        {TIER_STYLE[currentUser.tier].label}) ·{" "}
+                        {state.customTheme?.bannerTagline?.trim() || theme.tagline}
                       </p>
                     </div>
 
@@ -1200,6 +1250,14 @@ export function App() {
                 )}
                 {activeTab === "network-obs" && (
                   <NetworkAndBroadcastView state={state} user={currentUser} />
+                )}
+                {activeTab === "theme-studio" && (
+                  <ThemeStudioView
+                    state={state}
+                    user={currentUser}
+                    perfMode={perfMode}
+                    onTogglePerfMode={togglePerfMode}
+                  />
                 )}
                 {activeTab === "admin-rbac" && (
                   <AdminRbacView state={state} user={currentUser} />

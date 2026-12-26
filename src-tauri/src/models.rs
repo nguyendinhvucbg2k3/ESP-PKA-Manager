@@ -394,8 +394,75 @@ pub struct GoogleFormConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CustomThemeConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_preset_id")]
+    pub preset_id: String,
+    #[serde(default = "default_accent_primary")]
+    pub accent_primary: String,
+    #[serde(default = "default_accent_secondary")]
+    pub accent_secondary: String,
+    #[serde(default = "default_bg_abyss")]
+    pub bg_abyss: String,
+    #[serde(default = "default_bg_card")]
+    pub bg_card: String,
+    #[serde(default = "default_logo_url")]
+    pub logo_url: String,
+    #[serde(default)]
+    pub wallpaper_url: String,
+    #[serde(default = "default_wallpaper_opacity")]
+    pub wallpaper_opacity: u32,
+    #[serde(default)]
+    pub banner_tagline: String,
+    #[serde(default)]
+    pub obs_accent_color: String,
+    #[serde(default = "default_obs_card_opacity")]
+    pub obs_card_opacity: u32,
+    #[serde(default = "default_led_bg_style")]
+    pub led_bg_style: String,
+    #[serde(default = "default_density")]
+    pub density: String,
+}
+
+fn default_preset_id() -> String { "AUTO_DISCIPLINE".to_string() }
+fn default_accent_primary() -> String { "#1E96FC".to_string() }
+fn default_accent_secondary() -> String { "#38BDF8".to_string() }
+fn default_bg_abyss() -> String { "#050B16".to_string() }
+fn default_bg_card() -> String { "#0C1A33".to_string() }
+fn default_logo_url() -> String { "/pec-logo.png".to_string() }
+fn default_wallpaper_opacity() -> u32 { 18 }
+fn default_obs_card_opacity() -> u32 { 92 }
+fn default_led_bg_style() -> String { "AMBIENT".to_string() }
+fn default_density() -> String { "STANDARD".to_string() }
+
+impl Default for CustomThemeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            preset_id: default_preset_id(),
+            accent_primary: default_accent_primary(),
+            accent_secondary: default_accent_secondary(),
+            bg_abyss: default_bg_abyss(),
+            bg_card: default_bg_card(),
+            logo_url: default_logo_url(),
+            wallpaper_url: String::new(),
+            wallpaper_opacity: default_wallpaper_opacity(),
+            banner_tagline: String::new(),
+            obs_accent_color: String::new(),
+            obs_card_opacity: default_obs_card_opacity(),
+            led_bg_style: default_led_bg_style(),
+            density: default_density(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppState {
     pub config: TournamentConfig,
+    #[serde(default)]
+    pub custom_theme: CustomThemeConfig,
     pub accounts: Vec<Account>,
     pub recovery_requests: Vec<RecoveryRequest>,
     pub teams: Vec<Team>,
@@ -440,6 +507,7 @@ pub struct IncidentLog {
 #[serde(rename_all = "camelCase")]
 pub struct PublicAppState {
     pub config: TournamentConfig,
+    pub custom_theme: CustomThemeConfig,
     pub accounts: Vec<SafeAccount>,
     pub recovery_requests: Vec<RecoveryRequest>,
     pub teams: Vec<Team>,
@@ -467,6 +535,7 @@ impl From<&AppState> for PublicAppState {
     fn from(s: &AppState) -> Self {
         Self {
             config: s.config.clone(),
+            custom_theme: s.custom_theme.clone(),
             accounts: s.accounts.iter().map(SafeAccount::from).collect(),
             recovery_requests: s.recovery_requests.clone(),
             teams: s.teams.clone(),

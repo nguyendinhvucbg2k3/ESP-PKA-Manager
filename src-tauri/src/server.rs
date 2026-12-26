@@ -3125,6 +3125,66 @@ async fn advance_playoffs_handler(
     Json(json!({ "ok": true, "playoffMatches": po_count, "playoffFormat": po_fmt }))
 }
 
+async fn update_theme_handler(
+    State(shared): State<Arc<SharedServerState>>,
+    Json(mut req): Json<CustomThemeConfig>,
+) -> Json<Value> {
+    // Clamp numeric values & sanitize URLs safely
+    req.wallpaper_opacity = req.wallpaper_opacity.min(75);
+    req.obs_card_opacity = req.obs_card_opacity.clamp(35, 100);
+    if req.logo_url.trim().is_empty() {
+        req.logo_url = "/pec-logo.png".to_string();
+    }
+    if req.logo_url.len() > 450_000 || req.wallpaper_url.len() > 650_000 {
+        return Json(json!({
+            "ok": false,
+            "message": "Ảnh Logo hoặc Wallpaper quá lớn (vượt giới hạn nén). Hãy chọn ảnh nhỏ hơn."
+        }));
+    }
+
+    let preset = req.preset_id.clone();
+    let enabled = req.enabled;
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.custom_theme = req.clone();
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Producer,
+            "CẬP NHẬT GIAO DIỆN CUSTOM",
+            &preset,
+            &format!(
+                "Chế độ Custom: {} · Accent {} · LED {}",
+                if enabled { "BẬT" } else { "TỰ ĐỘNG THEO GAME" },
+                req.accent_primary,
+                req.led_bg_style
+            ),
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "customTheme": req }))
+}
+
+async fn reset_theme_handler(State(shared): State<Arc<SharedServerState>>) -> Json<Value> {
+    let def = CustomThemeConfig::default();
+    {
+        let mut guard = shared.app.write().unwrap();
+        guard.custom_theme = def.clone();
+        push_audit(
+            &mut guard,
+            "Admin/Producer",
+            RoleTier::Producer,
+            "ĐẶT LẠI GIAO DIỆN MẶC ĐỊNH",
+            "AUTO_DISCIPLINE",
+            "Đã khôi phục giao diện & thương hiệu về mặc định PEC",
+            None,
+        );
+    }
+    shared.persist_and_broadcast();
+    Json(json!({ "ok": true, "customTheme": def }))
+}
+
 async fn reset_playoffs_handler(State(shared): State<Arc<SharedServerState>>) -> Json<Value> {
     {
         let mut guard = shared.app.write().unwrap();
@@ -3311,6 +3371,7 @@ async fn require_auth_middleware(
 
     // Admin or Producer routes
     let producer_or_admin = path.starts_with("/api/tournament/")
+        || path.starts_with("/api/theme")
         || path.starts_with("/api/teams")
         || path.starts_with("/api/tft/players")
         || path.starts_with("/api/tft/advance-finals")
@@ -3355,6 +3416,8 @@ pub fn build_router(shared: Arc<SharedServerState>, dist_dir: Option<PathBuf>) -
         .route("/api/accounts/{id}", put(update_account).delete(delete_account))
         .route("/api/tournament/setup", post(setup_tournament))
         .route("/api/tournament/switch-discipline", post(switch_discipline))
+        .route("/api/theme", post(update_theme_handler))
+        .route("/api/theme/reset", post(reset_theme_handler))
         .route("/api/teams", post(create_team_handler))
         .route("/api/teams/sync-count", post(sync_teams_count_handler))
         .route("/api/teams/{id}", put(update_team_handler).delete(delete_team_handler))

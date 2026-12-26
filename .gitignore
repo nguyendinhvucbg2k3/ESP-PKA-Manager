@@ -6,4 +6,5 @@ src-tauri/target/
 *.db-shm
 .DS_Store
 Thumbs.db
+desktop.ini
 release/portable/dist/

@@ -23,6 +23,7 @@ export function TacticalOptic({
     const node = ref.current;
     const host = node?.parentElement;
     if (!node || !host) return;
+    if (document.documentElement.dataset.perfMode === "true") return;
 
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
     let cachedRect: DOMRect | null = null;
@@ -31,13 +32,14 @@ export function TacticalOptic({
     let lastY = 0;
 
     const onEnter = () => {
+      if (document.documentElement.dataset.perfMode === "true") return;
       if (!reduce.matches) cachedRect = host.getBoundingClientRect();
     };
     const onLeave = () => {
       cachedRect = null;
     };
     const onMove = (e: PointerEvent) => {
-      if (reduce.matches) return;
+      if (reduce.matches || document.documentElement.dataset.perfMode === "true") return;
       lastX = e.clientX;
       lastY = e.clientY;
       if (rafId) return;

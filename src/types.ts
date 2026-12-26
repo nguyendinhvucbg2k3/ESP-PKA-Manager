@@ -351,8 +351,26 @@ export interface IncidentLog {
   timestamp: string;
 }
 
+export interface CustomThemeConfig {
+  enabled: boolean;
+  presetId: string;
+  accentPrimary: string;
+  accentSecondary: string;
+  bgAbyss: string;
+  bgCard: string;
+  logoUrl: string;
+  wallpaperUrl: string;
+  wallpaperOpacity: number;
+  bannerTagline: string;
+  obsAccentColor: string;
+  obsCardOpacity: number;
+  ledBgStyle: "AMBIENT" | "WALLPAPER" | "SOLID_DARK" | "GRADIENT_STAGE" | string;
+  density: "COMPACT" | "STANDARD" | "COMFORTABLE" | string;
+}
+
 export interface AppState {
   config: TournamentConfig;
+  customTheme?: CustomThemeConfig;
   accounts: Account[];
   recoveryRequests: RecoveryRequest[];
   teams: Team[];

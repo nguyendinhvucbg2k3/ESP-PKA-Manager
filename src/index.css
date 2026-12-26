@@ -46,9 +46,26 @@ body {
   background-image:
     radial-gradient(ellipse 68% 48% at 14% -6%, var(--ambient-top), transparent 62%),
     radial-gradient(ellipse 52% 44% at 90% 14%, var(--ambient-side), transparent 64%),
-    linear-gradient(180deg, #060d1b 0%, #050a14 100%);
+    linear-gradient(180deg, var(--bg-abyss) 0%, #050a14 100%);
   background-repeat: no-repeat;
   min-height: 100vh;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background-image: var(--app-wallpaper, none);
+  background-size: cover;
+  background-position: center;
+  opacity: var(--app-wallpaper-opacity, 0);
+  transition: opacity 240ms ease;
+}
+
+body.obs-transparent::before {
+  display: none !important;
 }
 
 body.obs-transparent {
@@ -61,8 +78,8 @@ body.obs-transparent {
   position: relative;
   background: linear-gradient(
     165deg,
-    rgba(16, 33, 62, 0.88) 0%,
-    rgba(9, 20, 40, 0.94) 100%
+    var(--bg-card-top, rgba(16, 33, 62, 0.88)) 0%,
+    var(--bg-card-bot, rgba(9, 20, 40, 0.94)) 100%
   );
   border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow:
@@ -76,8 +93,8 @@ body.obs-transparent {
   position: relative;
   background: linear-gradient(
     160deg,
-    rgba(18, 38, 74, 0.92) 0%,
-    rgba(9, 21, 43, 0.96) 100%
+    var(--bg-card-top, rgba(18, 38, 74, 0.92)) 0%,
+    var(--bg-card-bot, rgba(9, 21, 43, 0.96)) 100%
   );
   border: 1px solid var(--accent-border);
   box-shadow:
@@ -185,4 +202,31 @@ body.obs-transparent {
   *::after {
     scroll-behavior: auto !important;
   }
+}
+
+/* Local Machine Low-GPU Performance Mode (zero blur, zero glow repaints, locked 60fps in WebView2) */
+[data-perf-mode="true"] .tactical-topbar,
+[data-perf-mode="true"] .backdrop-blur-md,
+[data-perf-mode="true"] .backdrop-blur-sm {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+[data-perf-mode="true"] .hud-card,
+[data-perf-mode="true"] .hud-card-active {
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+[data-perf-mode="true"] .animate-ping {
+  animation: none !important;
+}
+
+/* Interface Density Presets */
+[data-density="COMPACT"] main {
+  font-size: 0.93rem;
+}
+
+[data-density="COMFORTABLE"] main {
+  font-size: 1.03rem;
 }
