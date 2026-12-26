@@ -130,7 +130,27 @@ export function getGameTheme(discipline?: string): GameTheme {
 }
 
 /* ==================== CUSTOM UI & BRAND STUDIO ENGINE ==================== */
+export type UiMode = "light" | "dark";
 export const PERF_MODE_KEY = "veloce_perf_mode_v1";
+export const UI_MODE_KEY = "veloce_ui_mode_v1";
+
+export function getUiMode(): UiMode {
+  try {
+    const saved = localStorage.getItem(UI_MODE_KEY);
+    return saved === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
+export function setUiMode(mode: UiMode): void {
+  try {
+    localStorage.setItem(UI_MODE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+  document.documentElement.dataset.uiMode = mode;
+}
 
 export const DEFAULT_CUSTOM_THEME: CustomThemeConfig = {
   enabled: false,
@@ -165,79 +185,79 @@ export const THEME_PRESETS: ThemePresetItem[] = [
   {
     id: "AUTO_DISCIPLINE",
     name: "Tự động theo Bộ môn",
-    subtitle: "Xanh Liên Quân · Đỏ VALORANT · Vàng TFT",
+    subtitle: "Xanh Bầu Trời (LQ) · Hồng San Hô (VAL) · Vàng Mật Ong (TFT)",
     enabled: false,
-    accentPrimary: "#1E96FC",
-    accentSecondary: "#38BDF8",
-    bgAbyss: "#050B16",
-    bgCard: "#0C1A33",
+    accentPrimary: "#38BDF8",
+    accentSecondary: "#0284C7",
+    bgAbyss: "#131629",
+    bgCard: "#1F2442",
     obsAccentColor: "",
   },
   {
+    id: "PASTEL_COTTON_CANDY",
+    name: "Kẹo Bông Pastel",
+    subtitle: "Hồng Đào & Tím Lavender siêu dễ thương",
+    enabled: true,
+    accentPrimary: "#F472B6",
+    accentSecondary: "#A855F7",
+    bgAbyss: "#1A1329",
+    bgCard: "#281D3E",
+    obsAccentColor: "#F472B6",
+  },
+  {
+    id: "PASTEL_MINT_HONEY",
+    name: "Bạc Hà & Mật Ong",
+    subtitle: "Xanh Mint dịu mắt · Tươi mới năng lượng",
+    enabled: true,
+    accentPrimary: "#10B981",
+    accentSecondary: "#0D9488",
+    bgAbyss: "#0F1F1D",
+    bgCard: "#17302C",
+    obsAccentColor: "#34D399",
+  },
+  {
     id: "PEC_CYBER_BLUE",
-    name: "PEC Cyber Blue",
+    name: "PEC Sky Blue",
     subtitle: "Xanh dương Phenikaa Esports chuẩn sự kiện",
     enabled: true,
     accentPrimary: "#1E96FC",
-    accentSecondary: "#38BDF8",
-    bgAbyss: "#050B16",
-    bgCard: "#0C1A33",
+    accentSecondary: "#0284C7",
+    bgAbyss: "#0D172B",
+    bgCard: "#152442",
     obsAccentColor: "#21B7FF",
   },
   {
     id: "VCT_CRIMSON",
-    name: "VCT Crimson Strike",
-    subtitle: "Đỏ chiến thuật · Đen Obsidian sắc nét",
+    name: "VCT Coral Strike",
+    subtitle: "Đỏ San Hô chiến thuật · Sắc nét nổi bật",
     enabled: true,
     accentPrimary: "#FF4655",
-    accentSecondary: "#FB7185",
-    bgAbyss: "#0A090F",
-    bgCard: "#181320",
+    accentSecondary: "#E11D48",
+    bgAbyss: "#18101C",
+    bgCard: "#26182B",
     obsAccentColor: "#FF4655",
   },
   {
     id: "TFT_IMPERIAL_GOLD",
-    name: "Imperial Gold",
-    subtitle: "Vàng Hoàng gia · Đêm Xanh đậm (Chung kết)",
+    name: "Mật Ong Hoàng Gia",
+    subtitle: "Vàng hổ phách ấm áp (Chuẩn Chung kết)",
     enabled: true,
     accentPrimary: "#F59E0B",
-    accentSecondary: "#FCD34D",
-    bgAbyss: "#070C18",
-    bgCard: "#111A2E",
+    accentSecondary: "#D97706",
+    bgAbyss: "#161526",
+    bgCard: "#222138",
     obsAccentColor: "#FBBF24",
   },
   {
-    id: "EMERALD_ARENA",
-    name: "Emerald Arena",
-    subtitle: "Xanh ngọc lục bảo · Phong cách giải đấu Quốc tế",
-    enabled: true,
-    accentPrimary: "#10B981",
-    accentSecondary: "#34D399",
-    bgAbyss: "#04100E",
-    bgCard: "#0A221D",
-    obsAccentColor: "#34D399",
-  },
-  {
     id: "NEON_VIOLET",
-    name: "Neon Cyber Violet",
-    subtitle: "Tím Neon Esports · Nổi bật sân khấu LED",
+    name: "Tím Mộng Mơ (Violet)",
+    subtitle: "Tím Violet hiện đại · Nổi bật sân khấu LED",
     enabled: true,
-    accentPrimary: "#A855F7",
-    accentSecondary: "#C084FC",
-    bgAbyss: "#0B0617",
-    bgCard: "#1A1033",
+    accentPrimary: "#8B5CF6",
+    accentSecondary: "#7C3AED",
+    bgAbyss: "#141029",
+    bgCard: "#211B40",
     obsAccentColor: "#C084FC",
-  },
-  {
-    id: "OBSIDIAN_PRO",
-    name: "Obsidian Broadcast Pro",
-    subtitle: "Tối giản tương phản cao · Dễ đọc 8 tiếng liên tục",
-    enabled: true,
-    accentPrimary: "#38BDF8",
-    accentSecondary: "#E2E8F0",
-    bgAbyss: "#090B10",
-    bgCard: "#131720",
-    obsAccentColor: "#38BDF8",
   },
 ];
 
@@ -273,11 +293,21 @@ export function applyCustomThemeToDocument(
   customTheme: CustomThemeConfig | undefined,
   discipline: string | undefined,
   perfMode: boolean,
-  isObsRoute = false
+  isBroadcastRoute = false,
+  uiMode: UiMode = "light"
 ): void {
   const root = document.documentElement;
   root.dataset.discipline = discipline || "LIEN_QUAN";
   root.dataset.perfMode = perfMode ? "true" : "false";
+
+  // OBS & Stage LED stay crisp dark Esports broadcast mode!
+  const effectiveMode: UiMode = isBroadcastRoute ? "dark" : uiMode;
+  root.dataset.uiMode = effectiveMode;
+  if (isBroadcastRoute) {
+    root.dataset.broadcastMode = "true";
+  } else {
+    delete root.dataset.broadcastMode;
+  }
 
   const ct = customTheme || DEFAULT_CUSTOM_THEME;
   root.dataset.density = ct.density || "STANDARD";
@@ -306,7 +336,7 @@ export function applyCustomThemeToDocument(
     for (const k of cssKeys) {
       if (k !== "--obs-card-alpha") root.style.removeProperty(k);
     }
-    if (ct.wallpaperUrl && !isObsRoute) {
+    if (ct.wallpaperUrl && !isBroadcastRoute) {
       const safeUrl = ct.wallpaperUrl.replace(/["\\]/g, "");
       root.style.setProperty("--app-wallpaper", `url("${safeUrl}")`);
       root.style.setProperty(
@@ -318,24 +348,33 @@ export function applyCustomThemeToDocument(
   }
 
   const primary =
-    isObsRoute && ct.obsAccentColor ? ct.obsAccentColor : ct.accentPrimary || "#1E96FC";
-  const secondary = ct.accentSecondary || "#38BDF8";
-  const bgAbyss = ct.bgAbyss || "#050B16";
-  const bgCard = ct.bgCard || "#0C1A33";
+    isBroadcastRoute && ct.obsAccentColor ? ct.obsAccentColor : ct.accentPrimary || "#38BDF8";
+  const secondary = ct.accentSecondary || "#0284C7";
+  const bgAbyss = ct.bgAbyss || "#131629";
+  const bgCard = ct.bgCard || "#1F2442";
 
   root.style.setProperty("--accent-primary", primary);
   root.style.setProperty("--accent-secondary", secondary);
-  root.style.setProperty("--accent-soft", hexToRgba(primary, 0.16));
-  root.style.setProperty("--accent-border", hexToRgba(primary, 0.42));
-  root.style.setProperty("--accent-glow", hexToRgba(primary, 0.26));
-  root.style.setProperty("--ambient-top", hexToRgba(primary, 0.19));
-  root.style.setProperty("--ambient-side", hexToRgba(secondary, 0.11));
-  root.style.setProperty("--bg-abyss", bgAbyss);
-  root.style.setProperty("--bg-card", bgCard);
-  root.style.setProperty("--bg-card-top", hexToRgba(bgCard, isObsRoute ? cardAlpha : 0.9));
-  root.style.setProperty("--bg-card-bot", hexToRgba(bgAbyss, isObsRoute ? cardAlpha : 0.96));
+  root.style.setProperty("--accent-soft", hexToRgba(primary, effectiveMode === "light" ? 0.14 : 0.17));
+  root.style.setProperty("--accent-border", hexToRgba(primary, 0.44));
+  root.style.setProperty("--accent-glow", hexToRgba(primary, 0.28));
+  root.style.setProperty("--ambient-top", hexToRgba(primary, effectiveMode === "light" ? 0.22 : 0.19));
+  root.style.setProperty("--ambient-side", hexToRgba(secondary, effectiveMode === "light" ? 0.14 : 0.12));
 
-  if (ct.wallpaperUrl && !isObsRoute) {
+  // In Cozy Light Mode, preserve warm cream surfaces while tinting accents & soft ambient glow
+  if (effectiveMode === "dark") {
+    root.style.setProperty("--bg-abyss", bgAbyss);
+    root.style.setProperty("--bg-card", bgCard);
+    root.style.setProperty("--bg-card-top", hexToRgba(bgCard, isBroadcastRoute ? cardAlpha : 0.92));
+    root.style.setProperty("--bg-card-bot", hexToRgba(bgAbyss, isBroadcastRoute ? cardAlpha : 0.96));
+  } else {
+    root.style.removeProperty("--bg-abyss");
+    root.style.removeProperty("--bg-card");
+    root.style.removeProperty("--bg-card-top");
+    root.style.removeProperty("--bg-card-bot");
+  }
+
+  if (ct.wallpaperUrl && !isBroadcastRoute) {
     const safeUrl = ct.wallpaperUrl.replace(/["\\]/g, "");
     root.style.setProperty("--app-wallpaper", `url("${safeUrl}")`);
     root.style.setProperty(

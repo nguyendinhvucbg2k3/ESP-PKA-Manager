@@ -4,10 +4,12 @@ import {
   Cpu,
   Image as ImageIcon,
   MonitorPlay,
+  Moon,
   Palette,
   RotateCcw,
   Save,
   Sparkles,
+  Sun,
   Upload,
 } from "lucide-react";
 import { Account, AppState, CustomThemeConfig, canDo } from "../types";
@@ -15,16 +17,20 @@ import { apiPost } from "../api";
 import {
   DEFAULT_CUSTOM_THEME,
   THEME_PRESETS,
+  UiMode,
   applyCustomThemeToDocument,
   getGameTheme,
 } from "../theme";
 import { LiveStatusPill, TacticalOptic } from "./fragma/TacticalGlass";
+import { CuteMascot } from "./fragma/CuteMascot";
 
 interface Props {
   state: AppState;
   user: Account | null;
   perfMode: boolean;
   onTogglePerfMode: (next: boolean) => void;
+  uiMode: UiMode;
+  onToggleUiMode: (next: UiMode) => void;
 }
 
 /** Resize & compress uploaded image in-browser so SQLite/Turso sync stays ultra-fast */
@@ -59,7 +65,14 @@ function compressImageFile(
   });
 }
 
-export function ThemeStudioView({ state, user, perfMode, onTogglePerfMode }: Props) {
+export function ThemeStudioView({
+  state,
+  user,
+  perfMode,
+  onTogglePerfMode,
+  uiMode,
+  onToggleUiMode,
+}: Props) {
   const canEdit = canDo(user, "SETUP_DRAW");
   const gameTheme = getGameTheme(state.config.discipline);
   const serverTheme: CustomThemeConfig = {
@@ -78,12 +91,18 @@ export function ThemeStudioView({ state, user, perfMode, onTogglePerfMode }: Pro
 
   // Live preview directly on document while editing inside Studio!
   useEffect(() => {
-    applyCustomThemeToDocument(draft, state.config.discipline, perfMode, false);
+    applyCustomThemeToDocument(draft, state.config.discipline, perfMode, false, uiMode);
     return () => {
       // Revert to persisted server theme on unmount if unsaved
-      applyCustomThemeToDocument(state.customTheme, state.config.discipline, perfMode, false);
+      applyCustomThemeToDocument(
+        state.customTheme,
+        state.config.discipline,
+        perfMode,
+        false,
+        uiMode
+      );
     };
-  }, [draft, state.config.discipline, perfMode, state.customTheme]);
+  }, [draft, state.config.discipline, perfMode, state.customTheme, uiMode]);
 
   const applyPreset = (presetId: string) => {
     const p = THEME_PRESETS.find((x) => x.id === presetId);
@@ -232,39 +251,85 @@ export function ThemeStudioView({ state, user, perfMode, onTogglePerfMode }: Pro
         </div>
       )}
 
-      {/* Local Performance Mode & Density (Per-Machine) */}
-      <section className="hud-card rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center shrink-0">
-            <Cpu className="w-5 h-5 text-emerald-300" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="font-display text-base font-bold text-white">
-                Chế độ Hiệu năng cao (Performance Mode · Lưu riêng máy này)
-              </h2>
-              <LiveStatusPill
-                tone={perfMode ? "emerald" : "neutral"}
-                value={perfMode ? "ĐANG BẬT · 60 FPS" : "TIÊU CHUẨN"}
-              />
+      {/* Local Dual-Mode & Performance Controls (Per-Machine) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section className="hud-card rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <CuteMascot discipline={state.config.discipline} size={52} mood="happy" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-base font-extrabold text-white">
+                  Giao diện Sáng Kem ↔ Tối Pastel
+                </h2>
+                <LiveStatusPill
+                  tone={uiMode === "light" ? "amber" : "accent"}
+                  value={uiMode === "light" ? "SÁNG KEM" : "TỐI PASTEL"}
+                />
+              </div>
+              <p className="text-xs text-veloce-silver mt-0.5">
+                Lưu riêng theo máy này. Màn hình OBS &amp; LED sân khấu vẫn luôn giữ nền tối Esports sắc nét.
+              </p>
             </div>
-            <p className="text-xs text-veloce-silver mt-0.5">
-              Tắt hiệu ứng <code>backdrop-blur</code>, ánh sáng theo chuột và đổ bóng nặng trên WebView2 — khuyến nghị bật khi vận hành giải dài hoặc máy không có GPU rời.
-            </p>
           </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => onTogglePerfMode(!perfMode)}
-          className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition ${
-            perfMode
-              ? "bg-emerald-500 text-slate-950 border-emerald-300"
-              : "bg-white/5 hover:bg-white/12 text-white border-white/15"
-          }`}
-        >
-          {perfMode ? "Đang bật Hiệu năng cao (Bấm để tắt)" : "Bật Chế độ Hiệu năng cao"}
-        </button>
-      </section>
+          <div className="inline-flex rounded-2xl bg-black/35 p-1 border border-white/10">
+            <button
+              type="button"
+              onClick={() => onToggleUiMode("light")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                uiMode === "light"
+                  ? "bg-amber-500 text-white shadow cute-keep-white"
+                  : "text-veloce-silver hover:text-white"
+              }`}
+            >
+              <Sun className="w-3.5 h-3.5" /> Sáng Kem
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleUiMode("dark")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                uiMode === "dark"
+                  ? "bg-[var(--accent-primary)] text-white shadow cute-keep-white"
+                  : "text-veloce-silver hover:text-white"
+              }`}
+            >
+              <Moon className="w-3.5 h-3.5" /> Tối Pastel
+            </button>
+          </div>
+        </section>
+
+        <section className="hud-card rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center shrink-0">
+              <Cpu className="w-5 h-5 text-emerald-300" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-base font-extrabold text-white">
+                  Chế độ Hiệu năng cao (60 FPS)
+                </h2>
+                <LiveStatusPill
+                  tone={perfMode ? "emerald" : "neutral"}
+                  value={perfMode ? "ĐANG BẬT" : "TIÊU CHUẨN"}
+                />
+              </div>
+              <p className="text-xs text-veloce-silver mt-0.5">
+                Tắt hiệu ứng blur, bóng đổ &amp; hoạt ảnh trên WebView2 — khuyên bật cho máy không có GPU rời.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onTogglePerfMode(!perfMode)}
+            className={`px-4 py-2 rounded-xl text-xs font-bold border transition ${
+              perfMode
+                ? "bg-emerald-500 text-white border-emerald-300 cute-keep-white"
+                : "bg-white/5 hover:bg-white/12 text-white border-white/15"
+            }`}
+          >
+            {perfMode ? "Đang bật 60FPS" : "Bật 60FPS"}
+          </button>
+        </section>
+      </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         {/* Left: Presets + Color Pickers + Brand */}
@@ -641,9 +706,9 @@ export function ThemeStudioView({ state, user, perfMode, onTogglePerfMode }: Pro
               XEM TRƯỚC TRỰC TIẾP (LIVE PREVIEW)
             </div>
 
-            {/* Simulated Stage LED Header */}
+            {/* Simulated Stage LED Header (always dark broadcast preview!) */}
             <div
-              className="rounded-2xl p-4 border relative overflow-hidden space-y-3"
+              className="broadcast-preview-dark rounded-2xl p-4 border relative overflow-hidden space-y-3"
               style={{
                 borderColor: obsColor,
                 backgroundColor: draft.bgAbyss,

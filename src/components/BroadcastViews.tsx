@@ -298,7 +298,8 @@ export function BroadcastViews({ state, mode }: Props) {
         <div className="hud-card-active rounded-3xl p-8 max-w-2xl w-full text-center space-y-5 overflow-hidden">
           <TacticalOptic accent={theme.opticAccent} />
           <div className="relative text-xs font-mono font-bold tracking-[0.28em] text-[var(--accent-secondary)] uppercase">
-            TRẬN ĐẤU TIẾP THEO · {nextMatch?.scheduledTime} · BÀN {nextMatch?.seatCode}
+            TRẬN ĐẤU TIẾP THEO · {nextMatch?.scheduledTime || "SẮP DIỄN RA"}
+            {nextMatch?.seatCode ? ` · BÀN ${nextMatch.seatCode}` : ""}
           </div>
           <div className="relative flex items-center justify-center gap-6 font-display text-4xl sm:text-5xl font-bold tracking-wide">
             <span className="text-white">{tA?.shortTag ?? "TBD"}</span>
@@ -437,9 +438,9 @@ export function BroadcastViews({ state, mode }: Props) {
         </div>
       </header>
 
-      <main className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden">
+      <main className="flex-1 min-h-0 flex flex-col justify-start overflow-y-auto overflow-x-hidden py-1">
         {slide === "MVP" ? (
-          <div className="max-w-4xl mx-auto w-full space-y-3.5">
+          <div className="max-w-4xl mx-auto w-full space-y-3.5 my-auto">
             <h2 className="font-display text-3xl font-bold text-amber-300 flex items-center gap-3">
               <Trophy className="w-8 h-8 text-amber-400" /> BẢNG XẾP HẠNG MVP
             </h2>
@@ -466,15 +467,25 @@ export function BroadcastViews({ state, mode }: Props) {
             ))}
           </div>
         ) : isTft ? (
-          <div className="w-full h-full flex items-center justify-center overflow-hidden">
-            <div className="w-full origin-top scale-[0.92] 2xl:scale-100">
+          <div className="w-full flex items-start justify-center">
+            <div className="w-full origin-top scale-[0.94] 2xl:scale-100">
               <TftLobbyView state={state} user={null} obsMode />
             </div>
           </div>
         ) : (
-          <div className="w-full h-full flex items-center justify-center overflow-hidden">
-            <div className="w-full origin-top scale-[0.86] xl:scale-[0.94] 2xl:scale-100">
-              <FormatCompetitionView state={state} user={null} obsMode />
+          <div className="w-full flex items-start justify-center">
+            <div className="w-full origin-top">
+              <FormatCompetitionView
+                state={state}
+                user={null}
+                obsMode
+                standingsOnly={
+                  state.led.activeBracketGroup !== "PLAYOFFS" &&
+                  ["RR", "ROUND_ROBIN", "RR_TO_SE", "RR_TO_DE", "BOUNTY_RR", "SWISS", "SWISS_TO_DE"].includes(
+                    (state.config.format || "").toUpperCase()
+                  )
+                }
+              />
             </div>
           </div>
         )}

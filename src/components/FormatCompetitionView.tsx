@@ -1272,7 +1272,13 @@ export const FormatCompetitionView = React.memo(function FormatCompetitionView({
         <div className="space-y-4">
           {rounds.map(([roundNum, rMatches]) => (
             <div key={roundNum} className="space-y-2.5">
-              <div className="flex items-center gap-2">
+              <div
+                className={
+                  obsMode
+                    ? "inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-[#0B1930]/95 border border-white/15"
+                    : "flex items-center gap-2"
+                }
+              >
                 <Swords className={`w-4 h-4 ${theme.accentText}`} />
                 <h2 className="font-display text-base font-bold text-white uppercase">
                   Vòng {roundNum} ({rMatches.length} trận)

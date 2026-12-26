@@ -150,7 +150,11 @@ export const TreeBracketView = React.memo(function TreeBracketView({
               ? "bg-[#15131E]/90 border-[#FF4655]/45"
               : "bg-[#0C1D38]/90 border-sky-400/40"
             : accent === "lower"
-            ? "bg-[#131A2C]/88 border-amber-400/30"
+            ? obsMode
+              ? "bg-[#131A2C] border-amber-400/45 shadow-lg"
+              : "bg-[#131A2C]/88 border-amber-400/30"
+            : obsMode
+            ? "bg-[#0B1930] border-sky-400/35 shadow-lg"
             : "bg-[#0B1930]/88 border-white/12"
         }`}
       >
@@ -168,6 +172,8 @@ export const TreeBracketView = React.memo(function TreeBracketView({
                 ? "bg-emerald-400 text-slate-950 font-bold"
                 : m.status === "PENDING_APPROVAL"
                 ? "bg-amber-400 text-slate-950 font-bold"
+                : obsMode
+                ? "bg-slate-800 text-sky-200 border border-white/15 font-bold"
                 : "bg-white/10 text-veloce-silver"
             }`}
           >

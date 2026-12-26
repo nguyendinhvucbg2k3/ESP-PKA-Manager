@@ -18,13 +18,14 @@ export default {
         },
       },
       fontFamily: {
-        display: ["'Chakra Petch'", "sans-serif"],
-        sans: ["'Be Vietnam Pro'", "sans-serif"],
+        display: ["'Nunito'", "'Plus Jakarta Sans'", "sans-serif"],
+        sans: ["'Plus Jakarta Sans'", "'Nunito'", "system-ui", "sans-serif"],
         mono: ["'JetBrains Mono'", "monospace"],
       },
       boxShadow: {
-        glow: "0 0 20px rgba(30, 150, 252, 0.25)",
-        "glow-strong": "0 0 32px rgba(30, 150, 252, 0.45)",
+        glow: "0 8px 24px -6px var(--accent-glow, rgba(56, 189, 248, 0.25))",
+        "glow-strong": "0 12px 30px -6px var(--accent-glow, rgba(56, 189, 248, 0.4))",
+        cozy: "0 10px 30px -12px rgba(71, 85, 105, 0.14), 0 2px 6px -1px rgba(71, 85, 105, 0.06)",
       },
     },
   },

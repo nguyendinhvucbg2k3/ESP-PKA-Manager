@@ -177,49 +177,48 @@ export function SlidingDisciplineSwitch<T extends string>({
   const [hovered, setHovered] = useState<number | null>(null);
   const activeOption = options[activeIndex];
 
-  return (
-    <div
-      role="tablist"
-      aria-label="Chuyển đổi bộ môn thi đấu"
-      className="relative grid p-1 rounded-xl bg-black/35 border border-white/10 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)]"
-      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
-    >
-      {/* Sliding glass pill indicator */}
-      <span
-        aria-hidden="true"
-        className={`pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${activeOption.accentClass}`}
-        style={{
-          width: `calc((100% - 8px) / ${options.length})`,
-          transform: `translateX(${activeIndex * 100}%)`,
-          boxShadow:
-            "inset 0 1px 0 rgba(255,255,255,0.35), 0 4px 14px -2px rgba(0,0,0,0.45)",
-        }}
-      />
-      {options.map((opt, idx) => {
-        const isActive = opt.id === value;
-        return (
-          <button
-            key={opt.id}
-            role="tab"
-            type="button"
-            aria-selected={isActive}
-            onClick={() => onChange(opt.id)}
-            onMouseEnter={() => setHovered(idx)}
-            onMouseLeave={() => setHovered(null)}
-            className={`relative z-10 py-1.5 px-1 rounded-lg text-[10px] font-mono font-bold tracking-wide transition-colors duration-200 truncate ${
-              isActive
-                ? "text-white"
-                : hovered === idx
-                ? "text-white/90"
-                : "text-veloce-muted"
-            }`}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
-    </div>
-  );
+    return (
+      <div
+        role="tablist"
+        aria-label="Chuyển đổi bộ môn thi đấu"
+        className="relative grid p-1 rounded-2xl bg-black/35 border border-white/10"
+        style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+      >
+        {/* Sliding candy pill indicator */}
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl transition-transform duration-300 ease-[cubic-bezier(0.34,1.35,0.64,1)] ${activeOption.accentClass}`}
+          style={{
+            width: `calc((100% - 8px) / ${options.length})`,
+            transform: `translateX(${activeIndex * 100}%)`,
+            boxShadow: "0 4px 12px -2px rgba(0,0,0,0.22)",
+          }}
+        />
+        {options.map((opt, idx) => {
+          const isActive = opt.id === value;
+          return (
+            <button
+              key={opt.id}
+              role="tab"
+              type="button"
+              aria-selected={isActive}
+              onClick={() => onChange(opt.id)}
+              onMouseEnter={() => setHovered(idx)}
+              onMouseLeave={() => setHovered(null)}
+              className={`relative z-10 py-1.5 px-1.5 rounded-xl text-[11px] font-display font-bold tracking-wide transition-colors duration-200 truncate ${
+                isActive
+                  ? "text-white cute-keep-white"
+                  : hovered === idx
+                  ? "text-white"
+                  : "text-veloce-muted"
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    );
 }
 
 /**
@@ -246,14 +245,14 @@ export function LiveStatusPill({
 }) {
   const toneStyles: Record<typeof tone, string> = {
     emerald:
-      "bg-emerald-500/12 border-emerald-400/30 text-emerald-200 hover:bg-emerald-500/18",
+      "bg-emerald-500/15 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/20",
     amber:
-      "bg-amber-400/12 border-amber-400/30 text-amber-200 hover:bg-amber-400/18",
-    rose: "bg-rose-500/16 border-rose-400/40 text-rose-200 hover:bg-rose-500/24",
+      "bg-amber-400/15 border-amber-400/40 text-amber-200 hover:bg-amber-400/22",
+    rose: "bg-rose-500/15 border-rose-400/40 text-rose-200 hover:bg-rose-500/22",
     accent:
-      "bg-[var(--accent-soft)] border-[var(--accent-border)] text-white hover:brightness-110",
+      "bg-[var(--accent-soft)] border-[var(--accent-border)] text-white hover:brightness-105",
     neutral:
-      "bg-white/[0.05] border-white/10 text-veloce-silver hover:bg-white/[0.09] hover:text-white",
+      "bg-white/[0.06] border-white/10 text-veloce-silver hover:bg-white/[0.1] hover:text-white",
   };
 
   const dotStyles: Record<typeof tone, string> = {

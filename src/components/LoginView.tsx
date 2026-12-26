@@ -9,20 +9,26 @@ import {
   ShieldCheck,
   X,
   ArrowRight,
-  Radio,
   Trophy,
   Crosshair,
   Crown,
+  Sun,
+  Moon,
+  Sparkles,
 } from "lucide-react";
 import { Account } from "../types";
 import { apiPost } from "../api";
+import { UiMode } from "../theme";
 import { TacticalLoader, TacticalOptic } from "./fragma/TacticalGlass";
+import { CuteMascot } from "./fragma/CuteMascot";
 
 interface Props {
+  uiMode?: UiMode;
+  onToggleUiMode?: () => void;
   onSuccess: (account: Account, token: string, remember: boolean) => void;
 }
 
-export function LoginView({ onSuccess }: Props) {
+export function LoginView({ uiMode = "light", onToggleUiMode, onSuccess }: Props) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
@@ -91,32 +97,46 @@ export function LoginView({ onSuccess }: Props) {
         <div className="absolute bottom-[-120px] right-[-80px] w-[420px] h-[420px] rounded-full bg-veloce-cyan/10 blur-[120px]" />
       </div>
 
-      <div className="relative z-10 w-full max-w-md">
-        <div className="hud-card-active rounded-3xl p-7 sm:p-8 space-y-6 overflow-hidden">
-          <TacticalOptic accent="rgba(30, 150, 252, 0.28)" />
+      {/* Cozy quick Light/Dark toggle in top-right */}
+      {onToggleUiMode && (
+        <button
+          type="button"
+          onClick={onToggleUiMode}
+          className="fixed top-5 right-5 z-30 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/15 bg-white/10 shadow-cozy backdrop-blur-md text-xs font-display font-bold text-veloce-frost hover:scale-[1.03] transition"
+        >
+          {uiMode === "light" ? (
+            <>
+              <Sun className="w-4 h-4 text-amber-500" /> Sáng Kem
+            </>
+          ) : (
+            <>
+              <Moon className="w-4 h-4 text-sky-300" /> Tối Pastel
+            </>
+          )}
+        </button>
+      )}
 
-          {/* Header & Brand Identity */}
+      <div className="relative z-10 w-full max-w-md">
+        <div className="hud-card-active rounded-[30px] p-7 sm:p-8 space-y-6 overflow-hidden">
+          <TacticalOptic accent="rgba(56, 189, 248, 0.24)" />
+
+          {/* Header & Cute Mascot Welcome */}
           <div className="relative text-center space-y-3">
-            <div className="relative inline-flex items-center justify-center">
-              <span
-                aria-hidden="true"
-                className="absolute inset-0 rounded-2xl bg-veloce-cyan/30 blur-xl"
-              />
-              <img
-                src="/pec-logo.png"
-                alt="PEC Logo"
-                className="relative w-16 h-16 rounded-2xl border border-white/20 shadow-glow-strong object-cover"
-              />
+            <div className="relative inline-flex items-center justify-center gap-2">
+              <CuteMascot discipline="LIEN_QUAN" size={76} mood="happy" />
             </div>
 
             <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-[10px] font-mono font-bold tracking-[0.22em] text-veloce-cyan uppercase">
-                <Radio className="w-3 h-3" />
-                PHENIKAA ESPORTS CLUB · OPS COMMAND
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[11px] font-display font-bold text-[var(--accent-secondary)]">
+                <Sparkles className="w-3.5 h-3.5" />
+                PHENIKAA ESPORTS CLUB · OPS STUDIO
               </div>
-              <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-white">
-                Đăng nhập Hệ thống Điều hành
+              <h1 className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight text-white pt-1">
+                Chào mừng trở lại! ✨
               </h1>
+              <p className="text-xs text-veloce-muted">
+                Đăng nhập tài khoản BTC để bắt đầu điều hành giải đấu
+              </p>
             </div>
 
             {/* 3 Supported Disciplines Strip */}

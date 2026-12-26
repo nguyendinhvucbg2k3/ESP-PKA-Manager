@@ -11,7 +11,6 @@ import {
   Wifi,
   Shield,
   ExternalLink,
-  Radio,
   HelpCircle,
   Crosshair,
   Crown,
@@ -29,13 +28,19 @@ import {
   Sliders,
   Palette,
   Zap,
+  Sun,
+  Moon,
+  Sparkles,
 } from "lucide-react";
 import { Account, AppState, TIER_STYLE, canDo } from "./types";
 import {
+  UiMode,
   applyCustomThemeToDocument,
   getGameTheme,
   getPerfMode,
+  getUiMode,
   setPerfMode as persistPerfMode,
+  setUiMode as persistUiMode,
 } from "./theme";
 import { getFormatDefinition } from "./engine/tournamentRules";
 import {
@@ -44,6 +49,7 @@ import {
   TacticalLoader,
   TacticalOptic,
 } from "./components/fragma/TacticalGlass";
+import { CuteMascot } from "./components/fragma/CuteMascot";
 import {
   CLOUD_ORIGIN,
   ConnectionMode,
@@ -132,10 +138,17 @@ const TAB_TITLES: Record<TabId, string> = {
 };
 
 const DISCIPLINE_OPTIONS = [
-  { id: "LIEN_QUAN", label: "Liên Quân", accentClass: "bg-veloce-blue" },
-  { id: "VALORANT", label: "VALORANT", accentClass: "bg-[#FF4655]" },
+  { id: "LIEN_QUAN", label: "Liên Quân", accentClass: "bg-sky-500" },
+  { id: "VALORANT", label: "VALORANT", accentClass: "bg-rose-500" },
   { id: "TFT", label: "TFT", accentClass: "bg-amber-500" },
 ] as const;
+
+function getCozyGreeting(): string {
+  const h = new Date().getHours();
+  if (h < 12) return "Chào buổi sáng tốt lành";
+  if (h < 18) return "Chào buổi chiều đầy năng lượng";
+  return "Chào buổi tối ấm áp";
+}
 
 const TOKEN_KEY = "veloce_auth_token_v3";
 
@@ -182,21 +195,31 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
   const [perfMode, setPerfModeState] = useState<boolean>(() => getPerfMode());
+  const [uiMode, setUiModeState] = useState<UiMode>(() => getUiMode());
 
   const togglePerfMode = (next: boolean) => {
     persistPerfMode(next);
     setPerfModeState(next);
   };
 
-  // Sync active discipline, custom theme (Server/DB), and local Performance Mode to root CSS tokens
+  const toggleUiMode = (next: UiMode) => {
+    persistUiMode(next);
+    setUiModeState(next);
+  };
+
+  const isBroadcastRoute =
+    path.startsWith("/obs/") || path === "/led" || path === "/live-draw";
+
+  // Sync active discipline, custom theme (Server/DB), Cozy Dual-Mode (Light/Dark) & Performance Mode
   useEffect(() => {
     applyCustomThemeToDocument(
       state?.customTheme,
       state?.config?.discipline,
       perfMode,
-      path.startsWith("/obs/")
+      isBroadcastRoute,
+      uiMode
     );
-  }, [state?.customTheme, state?.config?.discipline, perfMode, path]);
+  }, [state?.customTheme, state?.config?.discipline, perfMode, isBroadcastRoute, uiMode]);
 
   // Connection Mode (CLOUD default on Desktop & Web, LOCAL LAN optional offline failover)
   const [connMode, setConnMode] = useState<ConnectionMode>(() => getConnectionMode());
@@ -413,20 +436,14 @@ export function App() {
           <TacticalOptic accent="rgba(30, 150, 252, 0.25)" />
 
           <div className="relative flex items-center gap-4">
-            <div className="relative shrink-0">
-              <img
-                src="/pec-logo.png"
-                alt="PEC"
-                className="w-14 h-14 rounded-2xl border border-white/15 shadow-glow"
-              />
-            </div>
+            <CuteMascot discipline="LIEN_QUAN" size={62} mood="sleepy" />
             <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-veloce-cyan">
+              <div className="text-[11px] font-mono font-bold uppercase tracking-[0.14em] text-[var(--accent-secondary)]">
                 PHENIKAA ESPORTS CLUB · {connMode === "CLOUD" ? "CLOUD 24/7" : "LAN OFFLINE"}
               </div>
-              <h1 className="font-display text-2xl font-bold text-white mt-0.5">
+              <h1 className="font-display text-2xl font-extrabold text-white mt-0.5">
                 {connMode === "CLOUD"
-                  ? "Đang khởi tạo máy chủ Cloud PEC..."
+                  ? "Đang gọi máy chủ PEC thức dậy..."
                   : "Đang kết nối máy chủ LAN cục bộ..."}
               </h1>
             </div>
@@ -552,6 +569,8 @@ export function App() {
   if (!currentUser) {
     return (
       <LoginView
+        uiMode={uiMode}
+        onToggleUiMode={() => toggleUiMode(uiMode === "light" ? "dark" : "light")}
         onSuccess={(account, token, remember) => {
           if (remember) {
             localStorage.setItem(TOKEN_KEY, token);
@@ -1004,6 +1023,20 @@ export function App() {
             )}
 
             <LiveStatusPill
+              tone={uiMode === "light" ? "amber" : "accent"}
+              onClick={() => toggleUiMode(uiMode === "light" ? "dark" : "light")}
+              title="Chuyển đổi nhanh giữa Sáng Kem Dễ Thương và Tối Pastel Dịu Mắt"
+              icon={
+                uiMode === "light" ? (
+                  <Sun className="w-3.5 h-3.5 text-amber-500" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5 text-sky-300" />
+                )
+              }
+              value={uiMode === "light" ? "Sáng Kem" : "Tối Pastel"}
+            />
+
+            <LiveStatusPill
               tone={perfMode ? "emerald" : "neutral"}
               onClick={() => togglePerfMode(!perfMode)}
               title="Bật/tắt Chế độ Hiệu năng cao (tắt blur/glow cục bộ cho máy này)"
@@ -1043,41 +1076,49 @@ export function App() {
                   onOpenGuide={() => setGuideOpen(true)}
                 />
 
-                {/* Esports Tactical Glass Tournament Hero */}
-                <section className="hud-card-active rounded-3xl p-6 overflow-hidden space-y-5">
+                {/* Cozy Bento Esports Tournament Hero with Mascot Companion */}
+                <section className="hud-card-active rounded-[28px] p-6 overflow-hidden space-y-5">
                   <TacticalOptic accent={theme.opticAccent} />
 
                   <div className="relative flex flex-wrap items-center justify-between gap-4">
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono font-bold tracking-wider uppercase ${theme.badgeCls}`}
-                        >
-                          <Radio className="w-3 h-3" /> {theme.shortName}
-                        </span>
-                        <span className="text-[11px] font-mono text-veloce-muted">
-                          {state.config.venueName}
-                        </span>
+                    <div className="flex items-center gap-4 min-w-0">
+                      <CuteMascot
+                        discipline={discipline}
+                        size={68}
+                        mood={openDisputes === 0 ? "happy" : "cheer"}
+                        className="hidden sm:block"
+                      />
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-display font-bold tracking-wide ${theme.badgeCls}`}
+                          >
+                            <Sparkles className="w-3 h-3" /> {theme.shortName}
+                          </span>
+                          <span className="text-xs font-medium text-veloce-muted">
+                            {state.config.venueName}
+                          </span>
+                        </div>
+                        <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                          {state.config.name}
+                        </h1>
+                        <p className="text-xs sm:text-sm text-veloce-silver">
+                          {getCozyGreeting()},{" "}
+                          <strong className="text-white">{currentUser.name}</strong> ✨ (
+                          {TIER_STYLE[currentUser.tier].label}) ·{" "}
+                          {state.customTheme?.bannerTagline?.trim() || theme.tagline}
+                        </p>
                       </div>
-                      <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
-                        {state.config.name}
-                      </h1>
-                      <p className="text-xs text-veloce-silver">
-                        Xin chào{" "}
-                        <strong className="text-white">{currentUser.name}</strong> (
-                        {TIER_STYLE[currentUser.tier].label}) ·{" "}
-                        {state.customTheme?.bannerTagline?.trim() || theme.tagline}
-                      </p>
                     </div>
 
                     <div className="flex flex-wrap gap-2.5">
                       <button
                         type="button"
                         onClick={() => selectTab("setup-draw")}
-                        className="tactical-btn-primary px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+                        className="tactical-btn-primary px-4 py-2.5 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5"
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5" />
-                        Import Google Form / Bốc thăm
+                        Import Form / Bốc thăm
                       </button>
                       <button
                         type="button"
@@ -1087,27 +1128,29 @@ export function App() {
                             "Màn hình LED Hội trường 16:9"
                           )
                         }
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-white text-xs font-bold transition"
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-white text-xs font-bold transition"
                       >
                         <ExternalLink className="w-3.5 h-3.5" /> Mở Màn hình LED
                       </button>
                     </div>
                   </div>
 
-                  {/* Live Tactical KPI Strip */}
+                  {/* Cozy Pastel KPI Bento Strip */}
                   <div className="relative grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-white/10">
                     <button
                       type="button"
                       onClick={() => selectTab("teams-qr")}
-                      className="text-left p-3.5 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-white/20 transition"
+                      className="text-left p-4 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-emerald-400/45 transition group"
                     >
-                      <div className="flex items-center justify-between text-[11px] font-mono text-veloce-muted">
-                        <span>CHECK-IN ĐỘI</span>
-                        <Users className="w-3.5 h-3.5 text-emerald-400" />
+                      <div className="flex items-center justify-between text-xs font-semibold text-veloce-muted">
+                        <span>Check-in đội</span>
+                        <span className="w-7 h-7 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center group-hover:scale-105 transition">
+                          <Users className="w-3.5 h-3.5 text-emerald-300" />
+                        </span>
                       </div>
-                      <div className="mt-1.5 font-display text-2xl font-bold text-white tabular-nums">
+                      <div className="mt-2 font-display text-2xl font-extrabold text-white tabular-nums">
                         {checkedInCount}
-                        <span className="text-sm font-mono text-veloce-muted">
+                        <span className="text-sm font-mono text-veloce-muted font-semibold">
                           /{state.teams.length}
                         </span>
                       </div>
@@ -1118,19 +1161,21 @@ export function App() {
                       onClick={() =>
                         selectTab(discipline === "TFT" ? "tft-lobby" : "bracket")
                       }
-                      className="text-left p-3.5 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-white/20 transition"
+                      className="text-left p-4 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-[var(--accent-border)] transition group"
                     >
-                      <div className="flex items-center justify-between text-[11px] font-mono text-veloce-muted">
-                        <span>{discipline === "TFT" ? "VÁN HIỆN TẠI" : "TRẬN HOÀN TẤT"}</span>
-                        <Swords className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
+                      <div className="flex items-center justify-between text-xs font-semibold text-veloce-muted">
+                        <span>{discipline === "TFT" ? "Ván hiện tại" : "Trận hoàn tất"}</span>
+                        <span className="w-7 h-7 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center group-hover:scale-105 transition">
+                          <Swords className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
+                        </span>
                       </div>
-                      <div className="mt-1.5 font-display text-2xl font-bold text-white tabular-nums">
+                      <div className="mt-2 font-display text-2xl font-extrabold text-white tabular-nums">
                         {discipline === "TFT" ? (
                           <>Ván {state.tft.currentRound}</>
                         ) : (
                           <>
                             {doneMatches}
-                            <span className="text-sm font-mono text-veloce-muted">
+                            <span className="text-sm font-mono text-veloce-muted font-semibold">
                               /{state.matches.length}
                             </span>
                           </>
@@ -1141,15 +1186,17 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => selectTab("seating")}
-                      className="text-left p-3.5 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-white/20 transition"
+                      className="text-left p-4 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-sky-400/45 transition group"
                     >
-                      <div className="flex items-center justify-between text-[11px] font-mono text-veloce-muted">
-                        <span>CHỖ NGỒI HT1/HT2</span>
-                        <MapPin className="w-3.5 h-3.5 text-sky-400" />
+                      <div className="flex items-center justify-between text-xs font-semibold text-veloce-muted">
+                        <span>Chỗ ngồi HT1/HT2</span>
+                        <span className="w-7 h-7 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center group-hover:scale-105 transition">
+                          <MapPin className="w-3.5 h-3.5 text-sky-300" />
+                        </span>
                       </div>
-                      <div className="mt-1.5 font-display text-2xl font-bold text-white tabular-nums">
+                      <div className="mt-2 font-display text-2xl font-extrabold text-white tabular-nums">
                         {assignedSeats}
-                        <span className="text-sm font-mono text-veloce-muted">
+                        <span className="text-sm font-mono text-veloce-muted font-semibold">
                           /{state.seats.length}
                         </span>
                       </div>
@@ -1158,18 +1205,20 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => selectTab("disputes")}
-                      className="text-left p-3.5 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-white/20 transition"
+                      className="text-left p-4 rounded-2xl bg-black/30 hover:bg-black/45 border border-white/[0.08] hover:border-rose-400/45 transition group"
                     >
-                      <div className="flex items-center justify-between text-[11px] font-mono text-veloce-muted">
-                        <span>KHIẾU NẠI MỞ</span>
-                        <AlertTriangle
-                          className={`w-3.5 h-3.5 ${
-                            openDisputes > 0 ? "text-rose-400" : "text-veloce-muted"
-                          }`}
-                        />
+                      <div className="flex items-center justify-between text-xs font-semibold text-veloce-muted">
+                        <span>Khiếu nại mở</span>
+                        <span className="w-7 h-7 rounded-xl bg-rose-500/15 border border-rose-400/30 flex items-center justify-center group-hover:scale-105 transition">
+                          <AlertTriangle
+                            className={`w-3.5 h-3.5 ${
+                              openDisputes > 0 ? "text-rose-300" : "text-veloce-muted"
+                            }`}
+                          />
+                        </span>
                       </div>
                       <div
-                        className={`mt-1.5 font-display text-2xl font-bold tabular-nums ${
+                        className={`mt-2 font-display text-2xl font-extrabold tabular-nums ${
                           openDisputes > 0 ? "text-rose-300" : "text-emerald-300"
                         }`}
                       >
@@ -1257,6 +1306,8 @@ export function App() {
                     user={currentUser}
                     perfMode={perfMode}
                     onTogglePerfMode={togglePerfMode}
+                    uiMode={uiMode}
+                    onToggleUiMode={toggleUiMode}
                   />
                 )}
                 {activeTab === "admin-rbac" && (
